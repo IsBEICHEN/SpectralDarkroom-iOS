@@ -1,22 +1,51 @@
 # 光谱暗房 · Spectral Darkroom for iPhone
 
-<img src="ios/SpectralDarkroom/Icon/AppIcon-1024.png" width="120" alt="光谱暗房应用图标">
+<img src="ios/SpectralDarkroom/Icon/AppIcon-1024.png" width="96" align="right" alt="光谱暗房应用图标">
 
-**把手机照片带进数字暗房，选择胶片和相纸，预览冲印效果，再导出照片。**
+把一张照片放进不同的胶片和相纸组合里，直接对比冲印效果。喜欢的颜色可以存成配方，再用到一组照片上。
 
-Spectral Darkroom 是面向 iPhone 的胶片与相纸模拟应用原型。它使用 SpektraLab 的 C++/Metal 胶片渲染引擎和为手机重新编写的 SwiftUI 暗房界面。
+**0.7.0 · 构建 13**　适用于 iOS 18 及以上的 arm64 iPhone。基于 SpektraLab 的非官方实验性移植，采用 SwiftUI 和 C++/Metal，在设备上处理照片。
 
-**使用流程：** 从系统照片选择器导入图片 → 选择胶片与相纸 → 调整曝光、颗粒并预览 → 导出 Display P3 JPEG 到系统相册。反转片采用直接扫描；应用内可回看和分享导出记录。
+[下载 0.7.0 IPA（约 12 MB）](https://github.com/IsBEICHEN/SpectralDarkroom-iOS/releases/download/v0.7.0/SpectralDarkroom-0.7.0-unsigned.ipa) · [发布说明](https://github.com/IsBEICHEN/SpectralDarkroom-iOS/releases/tag/v0.7.0) · [更新记录](CHANGELOG.md) · [后续计划](docs/ROADMAP.md) · [开发文档](ios/README.md)
 
-当前源码版本为 **0.2.6（构建号 8）**，包含 25 种胶片、9 种相纸。材料卡片使用随应用提供的示例预览图，支持搜索、分类、排序和拖动自定义顺序；不兼容当前负片的相纸会置灰。微调面板增加了光晕、胶片曲线、场景宽容度和黑白相纸等级等选项。导入照片后的主画面由渲染引擎根据所选材料和参数生成预览。
+> **安装前需要重新签名。** 下载包仅带本地 ad-hoc 签名，无法直接安装到 iPhone。请使用自己的 Apple 开发团队和匹配的描述文件重新签名。已完成 macOS 和 iOS 模拟器回归测试，真机安装、长时间渲染和内存占用仍待验证。
 
-简体中文主屏幕名称为 **光谱暗房**，其他语言环境使用 **Darkroom**。图标源文件位于 [`ios/SpectralDarkroom/Icon/AppIcon-1024.png`](ios/SpectralDarkroom/Icon/AppIcon-1024.png)，可编辑的 Core Graphics 绘制代码位于 [`ios/Tools/make-app-icon.swift`](ios/Tools/make-app-icon.swift)。
+![0.7.0 的直方图、HSL 分色、暗角与锐化、草稿恢复](docs/screenshots/08-hsl-effects-draft.jpg)
 
-**This is an unofficial experimental iPhone port**, not the complete SpektraLab desktop app or an official iOS release. The current build is a prototype; actual rendering and installation still need device validation.
+## 第一次冲印
 
-## 应用画面
+1. **选照片**　从系统照片选择器导入 JPEG、HEIC 或系统可解码的 RAW。导入时长边上限为 4096 像素。应用保留相册原片。
+2. **选胶片和相纸**　25 种胶片、9 种相纸可供选择。卡片会用当前照片生成预览。负片会匹配推荐相纸，不兼容的相纸显示为灰色。反转片直接扫描。
+3. **对比与微调**　长按查看原图，双指最多放大 5 倍。调整曝光、颗粒、光晕、白平衡和五点曲线，支持最多 60 步撤销与重做。点「裁剪」可调整比例和旋转方向。
+4. **保存与复用**　将设置存为配方，或导出 Display P3 JPEG（质量 70%–100%）和每通道 16 位的 PNG。可选最大可用尺寸或将长边限制为 2560、1600 像素。导出记录支持回看、分享和删除本机副本。
 
-以下为早期版本在 iPhone 18 Pro 模拟器中的实际截图，展示导入照片、选择胶片与相纸、调整参数和查看导出记录。0.2.6 的材料列表与微调界面已扩展，截图尚未更新：
+## 0.7.0 新增功能
+
+| 功能 | 在哪里使用 |
+| --- | --- |
+| 实时直方图 | 点预览右下角的图标展开，点图表切换 RGB 与亮度。统计范围跟随裁剪框。 |
+| 八色 HSL 分色 | 在「微调 → 调色与效果 → HSL 分色」中选颜色，分别调整色相、饱和度和明度。 |
+| 暗角与锐化 | 在「效果」中调整暗角、中点、锐化强度和半径。这些设置可随配方批量应用。 |
+| 自动草稿 | 默认在本机保存最近一张导入照片的副本、调色和构图。重启后自动恢复，点草稿状态可选择「关闭并删除草稿」。 |
+
+**批量冲印** 每批最多 30 张。请保持应用在前台。停止后可在同一窗口继续，已保存的照片会跳过。关闭窗口会结束本批任务。批量冲印不会替换单张草稿。
+
+**本机存储** 新照片成功存为草稿后才会替换旧草稿。草稿不参与系统备份，也不保留撤销历史和批量队列。导出记录另存一份文件，删除应用内记录不会删除相册照片。
+
+<details>
+<summary>查看更多画面和照片来源</summary>
+
+以下画面来自 iPhone 模拟器。新版本所用示例照片见[参考图片授权说明](ios/Tools/reference-images/NOTICE.md)。
+
+![0.6.0 的曲线、白平衡、取景框和导出尺寸](docs/screenshots/07-color-crop-export.jpg)
+
+下图展示 0.5.0 的胶片预览、配方库和批量冲印结果。
+
+![0.5.0 的胶片收藏、配方库和批量冲印](docs/screenshots/06-recipes-batch.jpg)
+
+### 早期版本截图
+
+以下画面展示早期版本从导入到导出的操作流程。
 
 | ① 导入照片 | ② 胶片预览 |
 |:---:|:---:|
@@ -28,52 +57,44 @@ Spectral Darkroom 是面向 iPhone 的胶片与相纸模拟应用原型。它使
   <img src="docs/screenshots/05-history.png" width="260" alt="导出记录">
 </p>
 
-演示照片是 NASA 阿波罗 8 号拍摄的 [Earthrise](https://science.nasa.gov/resource/image-earthrise/)（AS08-14-2383）；[苹果 App Store 的官方编辑文章](https://apps.apple.com/id/iphone/story/id1480183734)也曾介绍这张照片。照片来自 NASA，截图不代表 Apple 或 NASA 对本项目的认可。NASA 的[媒体使用说明](https://www.nasa.gov/nasa-brand-center/images-and-media/)适用于该照片；本仓库只包含应用截图，不分发苹果 Landmarks 示例包的照片。
+早期版本的演示照片是 NASA 阿波罗 8 号拍摄的 [Earthrise](https://science.nasa.gov/resource/image-earthrise/)（AS08-14-2383）。[苹果 App Store 的官方编辑文章](https://apps.apple.com/id/iphone/story/id1480183734)也曾介绍这张照片。照片来自 NASA，截图不代表 Apple 或 NASA 对本项目的认可。NASA 的[媒体使用说明](https://www.nasa.gov/nasa-brand-center/images-and-media/)适用于该照片。本仓库只包含应用截图，不分发苹果 Landmarks 示例包的照片。
 
-## 下载 IPA
+</details>
 
-[下载 SpectralDarkroom-unsigned.ipa](https://raw.githubusercontent.com/IsBEICHEN/SpectralDarkroom-iOS/main/downloads/SpectralDarkroom-unsigned.ipa)（0.2.6，约 11.6 MB；iOS 18+、arm64 iPhone）
+## 下载与校验
 
-当前 IPA 的 SHA-256：`aa6bd69e64c0942bfd8bef2b6d39873579eab1ad34ba1575fad8df85c9572786`。下载后可运行 `shasum -a 256 SpectralDarkroom-unsigned.ipa` 核对文件。
+[仓库内的 0.7.0 副本](https://raw.githubusercontent.com/IsBEICHEN/SpectralDarkroom-iOS/v0.7.0/downloads/SpectralDarkroom-unsigned.ipa) 与 Release 附件内容相同。下载 Release 附件后，可在文件所在目录运行以下命令。
 
-这是由本仓库源码生成的 **ad-hoc 签名包**，用于检查构建结果，**不能直接安装到 iPhone**。安装前须使用自己的 Apple 开发团队及适当的描述文件重新签名；本仓库不提供开发证书、私钥或描述文件。需要自行构建时使用下面的脚本。
+```sh
+shasum -a 256 SpectralDarkroom-0.7.0-unsigned.ipa
+```
 
-## 原项目与来源
+0.7.0 的 SHA-256 为 `b2bef403a538f4068f37b5305cc512629721c2608a014513b84fa2907d7d323f`。
 
-- 直接移植来源：[JamesQiu2005/SpektraLab](https://github.com/JamesQiu2005/SpektraLab)，由 Hanze Qiu 开发的 macOS 胶片与相纸模拟器。本项目复用了其中的 C++/Metal 渲染引擎及部分资源，并重新编写了适用于 iPhone 的 SwiftUI 界面和构建脚本。
-- 更早的胶片过程模型、胶片与相纸配置及印相 LUT 来源：[andreavolpato/spektrafilm](https://github.com/andreavolpato/spektrafilm)，作者 Andrea Volpato。SpektraLab 本身基于该项目进行原生 C++/Metal 移植。
+<details>
+<summary>旧版 0.2.6</summary>
 
-感谢两位原作者及相关贡献者。本仓库与上述项目没有官方关联；名称 **Spectral Darkroom** 用于区分该 iPhone 原型与 SpektraLab 桌面产品。
+[下载 0.2.6 IPA](https://raw.githubusercontent.com/IsBEICHEN/SpectralDarkroom-iOS/39b1d0ef146617d940794f9cd9c2402955160a78/downloads/SpectralDarkroom-unsigned.ipa) · [对应源码](https://github.com/IsBEICHEN/SpectralDarkroom-iOS/tree/39b1d0ef146617d940794f9cd9c2402955160a78)
 
-## 当前范围
+SHA-256 为 `aa6bd69e64c0942bfd8bef2b6d39873579eab1ad34ba1575fad8df85c9572786`。旧版同样需要重新签名。
 
-- iOS 18 及以上，面向 arm64 iPhone。
-- 从系统照片选择器导入 JPEG、HEIC 或系统支持的 RAW；选择 25 种胶片和 9 种相纸，调整曝光、印相曝光、颗粒等参数，预览效果，导出 Display P3 JPEG 到系统相册，并在应用内保留导出记录以便回看和分享。
-- 导入图片的长边目前限制为 4096 像素。尚未覆盖桌面版的完整编辑流程和色彩管理选项。早期版本的模拟器预览已运行；0.2.6 的真机渲染结果仍需验证。
-
-## 技术实现
-
-1. **照片输入：** PhotosUI 选择照片；Core Image 解码并处理方向，将图像转换为线性 sRGB 浮点 RGBA 像素后交给引擎。长边超过 4096 像素时先缩小。
-2. **胶片冲印：** Swift 通过 C 接口调用 SpektraLab 的 C++20 引擎。引擎使用 Metal 渲染、胶片与相纸配置以及印相 LUT；界面将材料及各项微调设置传入冲印会话。材料目录由打包的配置生成，黑白相纸等级和兼容性依据随应用提供的滤色数据。
-3. **预览与导出：** 渲染结果转换为 Display P3 图像，编码成 JPEG，使用 Photos 框架保存到系统相册，并在应用支持目录保留导出副本供历史列表回看、分享。SwiftUI 提供 iPhone 编辑界面；iOS 26 及以上采用系统 glass 导航样式，较低版本使用材质背景。
-4. **构建与打包：** `ios/build-iphone.sh` 使用 iPhoneOS SDK 的 `clang++` 编译 C++/Metal 引擎并打包静态库，以 `actool` 编译应用图标，再用 `swiftc` 链接 Swift 应用和系统框架，合并材料配置、生成目录并复制示例卡片与许可文件，ad-hoc 签名后压缩为 IPA。缺少 Xcode Metal Toolchain 时会携带 MSL 源码供运行时编译；此路径仍需真机验证。
+</details>
 
 ## 从源码构建
 
-在安装了 Xcode 和 iOS SDK 的 Apple 芯片 Mac 上运行：
+在装有 Xcode、iOS SDK 和 Python 3 的 Apple 芯片 Mac 上，从仓库根目录运行以下命令。
 
 ```sh
-./ios/build-iphone.sh /path/to/output-directory
+./ios/build-iphone.sh
+./ios/Tools/verify-ipa.sh ios/out/SpectralDarkroom-unsigned.ipa
+./ios/Tools/test-engine.sh
 ```
 
-脚本生成 `SpectralDarkroom-unsigned.ipa`。构建细节见 [ios/README.md](ios/README.md)。
+构建脚本生成 `ios/out/SpectralDarkroom-unsigned.ipa`。启动一个 arm64 iPhone 模拟器后，运行 `./ios/Tools/test-engine.sh --simulator booted` 可在模拟器复测。详见[构建、图像处理与测试](ios/README.md)。
 
-本仓库公开源码、构建所需资源和上述未用于安装的 IPA，不包含开发证书、描述文件或私人会话记录。
+## 来源与许可
 
-## 许可与致谢
-
-- 应用及 C++/Metal 引擎：[GPL-3.0-or-later](LICENSE.txt)。
-- 胶片与相纸配置、印相 LUT：来自 `spektrafilm`，采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。
-- Apple `metal-cpp` 头文件：[Apache-2.0](engine/third_party/metal-cpp/LICENSE.txt)。
-
-详细来源及限制见 [iOS 应用声明](ios/SpectralDarkroom/NOTICE.md) 和原项目的许可说明。SpektraLab 的名称与图标不包含在上述代码和数据许可中；本项目不使用其应用图标。
+- 本项目从 Hanze Qiu 的 [SpektraLab](https://github.com/JamesQiu2005/SpektraLab) 移植 C++/Metal 引擎与部分资源，重新实现了 iPhone 界面。应用和引擎采用 [GPL-3.0-or-later](LICENSE.txt)。
+- 胶片过程模型、胶片和相纸配置及印相 LUT 源于 Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm)。配置和 LUT 采用 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)，详见[材料来源说明](engine/resources_product/NOTICE.md)。
+- Apple 的 `metal-cpp` 头文件采用 [Apache-2.0](engine/third_party/metal-cpp/LICENSE.txt)。[参考照片及作者](ios/Tools/reference-images/NOTICE.md)另列。
+- 本项目与上述项目没有官方关联。SpektraLab 的名称与图标不包含在上述许可中。光谱暗房使用[独立绘制的图标](ios/Tools/make-app-icon.swift)，详见[应用声明](ios/SpectralDarkroom/NOTICE.md)。

@@ -1,21 +1,26 @@
-# Spectral Darkroom for iPhone (unofficial prototype)
+# Spectral Darkroom for iPhone
 
-This iOS 18+ prototype uses the SpektraLab C++/Metal engine and bundles
-all 28 base profiles plus six product profiles: 25 films and nine print stocks.
-The stock catalog is generated from the bundled profiles at build time, rather
-than maintained as a separate hard-coded list. The black-and-white paper's
-neutral filter packs and grades 00–5 are also bundled. It imports images from
-the system Photos picker, renders a preview with
-selectable film and paper, and saves a Display P3 JPEG to the system Photos library.
-The bottom navigation switches film, paper, and adjustment panels by tap or
-by dragging across the three items; export history
-keeps local copies for later review and sharing. It has a new SwiftUI phone
-interface and a different name; it is not the full desktop application.
+**0.7.0 · Build 13** · [Project overview](../README.md) · [Changes](../CHANGELOG.md) · [Roadmap](../docs/ROADMAP.md)
+
+## Architecture and resources
+
+This experimental iOS 18+ port uses the SpektraLab C++20 and Metal engine.
+PhotosUI supplies the source file. Core Image applies its orientation and decodes
+the image to linear sRGB before the film pass. The SwiftUI editor calls the engine
+through a C bridge. Print-only edits can reuse the negative for the same image.
+After export, the engine releases its full-resolution cache while preserving the preview.
+
+The app bundles all 28 base profiles plus six product profiles, for a total of
+25 films and nine print stocks. The build generates the catalog from these files.
+The black-and-white paper's neutral filter packs and grades 00–5 are also bundled.
+The editor saves Display P3 JPEG or 16-bit PNG images to Photos and keeps local
+history copies for review and sharing.
+
 Each stock picker supports a persistent custom order edited by dragging rows,
 and a most recently used order that updates when a stock is selected.
-Material cards display bundled example thumbnails rendered from reference
-photographs through the engine. They do not update for the imported photo;
-the main image preview does. Reference image credits and licenses are in
+Before import, material cards show bundled reference photographs rendered through
+the engine. After import, compatible cards show the current photo with the proposed
+film or paper and current adjustments. Reference image credits and licenses are in
 `Tools/reference-images/NOTICE.md`.
 Switching between film and paper returns the horizontal picker to the selected
 stock. The search list groups stocks by type and marks the recommended paper
@@ -38,18 +43,132 @@ The app icon source is `SpectralDarkroom/Icon/AppIcon-1024.png`; its editable
 Core Graphics drawing is `Tools/make-app-icon.swift`. The build compiles the
 icon asset catalog with `actool`.
 
-Build on an Apple silicon Mac with Xcode and the iOS SDK:
+## Building the iPhone package
+
+Run the following commands from the repository root on an Apple silicon Mac
+with Xcode, the iOS SDK and Python 3. The release was built with Xcode 27.2.
+The shell script invokes the compiler, asset catalog and packaging tools directly.
 
 ```sh
-./ios/build-iphone.sh /path/to/output-directory
+./ios/build-iphone.sh
+./ios/Tools/verify-ipa.sh ios/out/SpectralDarkroom-unsigned.ipa
 ```
 
-The script creates `SpectralDarkroom-unsigned.ipa`. It has an ad-hoc signature,
+Pass an output directory as the first argument to `build-iphone.sh` to
+override `ios/out`. The package has an ad-hoc signature,
 which **does not permit direct installation on an iPhone**. Sign the app using
 your own Apple development team and an appropriate provisioning profile before
-installing. Do not share credentials or private signing keys. If Xcode's Metal
-Toolchain is not available, the iOS build bundles MSL source files for runtime
-compilation. This runtime path must be checked on a real device.
+installing. Do not share credentials or private signing keys. The build bundles MSL source files for runtime compilation. This runtime path must be checked on a real device.
 
-Licenses: app and engine GPL-3.0-or-later, film profiles and LUTs CC BY-SA 4.0,
-metal-cpp Apache-2.0. Keep the notices when redistributing source or binaries.
+The verifier checks the archive, local signature, device platform, arm64
+architecture, version metadata, profiles, previews, runtime Metal sources and
+license notices. It prints a SHA-256 digest. To check the published archive in
+this checkout against its recorded digest, run the following command.
+
+```sh
+(cd downloads && shasum -a 256 -c SHA256SUMS)
+```
+
+The digest applies to the distributed file. Local rebuilds include a compile
+timestamp and may have different Mach-O UUIDs and signatures.
+
+The app and engine use GPL-3.0-or-later, the profiles and print LUTs use
+CC BY-SA 4.0, and metal-cpp uses Apache-2.0. Keep the [notices](SpectralDarkroom/NOTICE.md)
+when redistributing source or binaries.
+
+## Selective color and local drafts in 0.7.0
+
+Open the color sheet to edit eight HSL ranges or adjust vignette and sharpening.
+The Metal finish pass reads the engine’s RGBA16 texture, applies luma sharpening,
+blends adjacent hue bands, adds a vignette centered on the crop and applies the
+tone curve. Zero settings bypass the extra GPU pass. The final buffer is shared
+with the display or encoder. Both 8-bit and 16-bit output paths use the same
+adjustments. The histogram counts cropped preview pixels in 256 RGB or luma
+bins, with square-root scaling to keep small peaks visible.
+
+Autosave defaults to on. Application Support/EditorDraft holds one imported
+image and an atomic JSON manifest with its recipe and framing. Only a successful
+replacement retires the previous image. The folder is marked for exclusion
+from backup. Undo history, export settings and batch queues stay out of the
+manifest. The draft menu allows immediate saving or disabling and deleting
+the local copy while keeping the open working image accessible.
+
+## Color, composition and output in 0.6.0
+
+White balance adapts input colors before film simulation. The default 6500 K
+and zero tint bypass the filter. Changing white balance invalidates the cached
+input. The five-point tone curve operates on Display P3 RGB values after the
+film pass. A cubic Hermite interpolator supplies the editor graph and the 16-bit
+lookup table. Both adjustments travel with recipes. Missing values from version
+0.5 decode to neutral settings.
+
+Crop position uses normalized coordinates in the rotated image. The editor,
+comparison, stock cards and file encoder share the same source rectangle. Each
+crop confirmation creates one undo entry. A new import resets composition.
+Batch export can optionally reuse the current framing on the selected photos.
+
+JPEG quality ranges from 70 to 100, defaulting to 95. PNG uses the engine's
+16-bit result directly, without going through an 8-bit preview. Both formats
+retain Display P3. Resize after cropping and rotation, with an optional 2560
+or 1600 pixel long-edge limit. The input cap remains 4096 pixels. Smaller
+images are never upscaled. Both formats are available from local history.
+
+## Recipes and batch export in 0.5.0
+
+Save a named recipe from the editing panel, then tap it to apply all settings in
+one undo step. The menu on each recipe supports renaming and deletion. Star a
+film on its card to filter the carousel or search by favorites. The library stores
+settings and film IDs locally in a versioned UserDefaults entry. It contains no photos.
+
+A separate renderer produces 320-pixel thumbnails for visible compatible cards.
+Thumbnail generation pauses during editing and export. Thumbnails share the same
+stock selection rules as the editor. Select a new negative to use its recommended
+paper. Tapping the current film again preserves the selected paper.
+
+Batch export snapshots the current recipe for an ordered selection of up to
+30 images. It loads one input at a time and shares the single-photo encoding and
+Photos write path. Keep the app in the foreground. Stopping preserves completed
+writes. Continue in the same sheet to retry failed and unprocessed items.
+Dismissal ends the batch. Each local history copy uses additional disk space.
+
+## Editing in 0.4.0
+
+The preview samples slider changes while you drag. Release to finish the edit.
+Press and hold the preview to compare it with the original at the same location.
+Pinch to zoom up to 5× and pan to inspect details. Double-tap to zoom in or reset.
+These gestures affect the preview only. The advanced controls keep the image
+visible, including in landscape.
+
+Undo and redo store up to 60 recipe changes in memory. A slider drag or a change
+of film and its matched paper counts as one edit. Importing a photo starts a new
+history with the current recipe. Export history is independent of undo.
+
+## Development and tests
+
+Build the device package first to refresh the resources used by the macOS test.
+Run the regression suite from the repository root on an Apple silicon Mac.
+
+```sh
+./ios/build-iphone.sh
+./ios/Tools/test-engine.sh
+```
+
+To build a simulator app separately, run `./ios/build-iphone.sh --simulator`.
+Its output is `ios/.build/simulator/Payload/SpectralDarkroom.app`.
+The following command rebuilds that app and runs the same tests on an
+already booted arm64 iPhone simulator. Substitute the simulator UDID for
+`booted` if there is more than one.
+
+```sh
+./ios/Tools/test-engine.sh --simulator booted
+```
+
+Both tests use the app's Swift rendering code and its bundled catalog.
+They check local recipes, favorites, batch retry bookkeeping, edit history,
+original preview dimensions, grade overrides, slider limits, cached and invalidated negatives,
+switching photos, memory recovery, 0.5 and 0.6 recipe migration, curves, white balance,
+HSL isolation, sharpening, crop-aware histograms and vignettes, draft replacement and discard,
+rotation direction, crop geometry, JPEG and 16-bit PNG output, and all 25 default film
+pairings at thumbnail, live and full resolution. They do not write to Photos. Check
+the picker, permissions, full-size memory use and sustained rendering on a
+physical phone before distributing a signed build.

@@ -173,6 +173,17 @@ static void apply_product_defaults(Params& params, bool product_defaults) {
     params.enlarger.print_exposure_compensation = false;
 }
 
+// A profile supplies defaults. Only explicit fields in the incoming edit
+// may override its neutral pack, never values carried from the previous stock.
+static void apply_filter_overrides(Params& p, const Json& delta) {
+    if (delta.has("c_filter_neutral"))
+        p.enlarger.c_filter_neutral = delta.at("c_filter_neutral").as_double();
+    if (delta.has("m_filter_neutral"))
+        p.enlarger.m_filter_neutral = delta.at("m_filter_neutral").as_double();
+    if (delta.has("y_filter_neutral"))
+        p.enlarger.y_filter_neutral = delta.at("y_filter_neutral").as_double();
+}
+
 struct spk_session {
     spk_engine* engine = nullptr;
     std::string session_id;
@@ -870,6 +881,8 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
     apply_product_defaults(session->params, session->product_defaults);
     session->params.settings.working_precision = "float32";
     if (!digest(session->params, engine->neutral_filters, error)) { g_error = error; return nullptr; }
+
+    apply_filter_overrides(session->params, delta);
 
     // Uploaded as handed over, alpha and all; `spk_take_rgb` drops the fourth
     // channel on device below. Stripping it on the host would be a full-frame
@@ -1751,6 +1764,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         // schema row to be read back through.
         apply_product_defaults(fresh, session->product_defaults);
         if (!digest(fresh, engine->neutral_filters, error)) { g_error = error; return SPK_ERR_USER; }
+        apply_filter_overrides(fresh, delta);
         session->params = fresh;
     } else {
         apply_delta(session->params, delta);
@@ -1804,6 +1818,8 @@ spk_status spk_get_params(spk_session* session, char** out_json) {
     if (out_json) *out_json = dup_json(read_params(session->params));
     return SPK_OK;
 }
+
+}  // extern "C"
 
 namespace {
 
@@ -1913,6 +1929,8 @@ Json side_json(const slm::Side& s) {
 }
 
 }  // namespace
+
+extern "C" {
 
 spk_status spk_contrast_mask_field(spk_session* session, const char* tier, const float** out_delta,
                                    uint32_t* out_grid_w, uint32_t* out_grid_h) {
@@ -2315,6 +2333,13 @@ void spk_result_free(spk_result* result) {
     gpu::Gpu::release_texture_static(result->texture);
     result->texture = nullptr;
     result->rgba16 = nullptr;
+}
+
+void spk_discard_full_cache(spk_session* session) {
+    if (!session) return;
+    std::lock_guard<std::mutex> guard(session->lock);
+    session->tiers.erase("full");
+    session->engine->gpu->trim_pool(0);
 }
 
 void spk_session_release(spk_session* session) {

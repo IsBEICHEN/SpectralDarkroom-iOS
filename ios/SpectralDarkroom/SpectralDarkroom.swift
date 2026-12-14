@@ -1,283 +1,17 @@
 import CoreGraphics
-import CoreImage
 import Foundation
-import ImageIO
-import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 @main
 struct SpectralDarkroomApp: App {
+    init() { ImportedPhoto.removeAbandonedFiles() }
+
     var body: some Scene {
         WindowGroup {
             EditorView()
         }
-    }
-}
-
-private struct RenderedFrame: Sendable {
-    let pixels: Data
-    let width: Int
-    let height: Int
-
-    func image() throws -> CGImage {
-        guard let provider = CGDataProvider(data: pixels as CFData),
-              let p3 = CGColorSpace(name: CGColorSpace.displayP3),
-              let image = CGImage(
-                width: width, height: height,
-                bitsPerComponent: 8, bitsPerPixel: 32,
-                bytesPerRow: width * 4, space: p3,
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                provider: provider, decode: nil, shouldInterpolate: true,
-                intent: .defaultIntent
-              )
-        else { throw RenderError.message("无法显示渲染结果") }
-        return image
-    }
-}
-
-private enum RenderError: Error, LocalizedError {
-    case message(String)
-    var errorDescription: String? {
-        if case let .message(text) = self { return text }
-        return nil
-    }
-}
-
-private struct RenderSettings: Sendable, Hashable {
-    var exposure = 0.0
-    var autoExposure = true
-    var filmFormat = 35.0
-    var lensBlur = 0.0
-    var scannerBlur = 0.0
-    var printExposure = 1.0
-    var magenta = 0.0
-    var yellow = 0.0
-    var filterScale = 20.0
-    var preflash = 0.0
-    var grain = 1.0
-    var grainActive = true
-    var halation = 1.0
-    var halationBoost = 0.0
-    var scatter = 1.0
-    var halationActive = true
-    var dirCouplers = 1.0
-    var dirActive = true
-    var densityGamma = 1.0
-    var glare = 1.0
-    var glareActive = true
-    var contrastMaskActive = false
-    var contrastHighlights = 0.0
-    var contrastShadows = 0.0
-    var contrastCore = 1.0
-    var contrastScale = 0.03
-    var paperGrade = "2"
-    var latitudeActive = false
-    var highlightKnee = 2.0
-    var highlightRoom = 0.0
-    var shadowKnee = -2.0
-    var shadowRoom = 0.0
-    var latitudeRolloff = 2.0
-    var antiHalationRemoved = false
-    var scannerWhite = false
-    var scannerBlack = false
-
-    var wire: [String: Any] {
-        [
-            "exposure_compensation_ev": exposure,
-            "auto_exposure": autoExposure,
-            "film_format_mm": filmFormat,
-            "lens_blur_um": lensBlur,
-            "scanner_lens_blur": scannerBlur,
-            "print_exposure": printExposure,
-            "m_filter_shift": magenta,
-            "y_filter_shift": yellow,
-            "filter_shift_scale": filterScale,
-            "preflash_exposure": preflash,
-            "grain_active": grainActive,
-            "grain_amount": grain,
-            "halation_active": halationActive,
-            "halation_amount": halation,
-            "halation_boost_ev": halationBoost,
-            "halation_scatter_amount": scatter,
-            "dir_couplers_active": dirActive,
-            "dir_couplers_amount": dirCouplers,
-            "density_curve_gamma": densityGamma,
-            "glare_active": glareActive,
-            "glare_amount": glare,
-            "contrast_mask_active": contrastMaskActive,
-            "contrast_mask_highlights": contrastHighlights,
-            "contrast_mask_shadows": contrastShadows,
-            "contrast_mask_core": contrastCore,
-            "contrast_mask_scale": contrastScale,
-            "scene_latitude_active": latitudeActive,
-            "scene_latitude_highlight_knee": highlightKnee,
-            "scene_latitude_highlight_room": highlightRoom,
-            "scene_latitude_shadow_knee": shadowKnee,
-            "scene_latitude_shadow_room": shadowRoom,
-            "scene_latitude_rolloff": latitudeRolloff,
-            "antihalation_removed": antiHalationRemoved,
-            "scanner_white_correction": scannerWhite,
-            "scanner_black_correction": scannerBlack,
-        ]
-    }
-}
-
-private struct PaperGrades: Decodable {
-    struct Grade: Decodable {
-        let m_filter_neutral: Double
-        let y_filter_neutral: Double
-        let print_exposure: Double
-    }
-    let grades: [String: Grade]
-
-    static let bundled: PaperGrades? = {
-        guard let url = Bundle.main.url(forResource: "paper_grades", withExtension: "json"),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(PaperGrades.self, from: data)
-    }()
-}
-
-// All engine calls stay on this actor. C's thread-local error string must be
-// copied before another operation; the rgba16 result is copied before release.
-private actor FilmEngine {
-    private var engine: OpaquePointer?
-    private var session: OpaquePointer?
-    private var frameURL: URL?
-    private var pixels: [Float] = []
-    private var width = 0
-    private var height = 0
-    private let maxEdge: CGFloat
-    private let previewLongEdge: Int
-
-    init(maxEdge: CGFloat = 4096, previewLongEdge: Int = 1600) {
-        self.maxEdge = maxEdge
-        self.previewLongEdge = previewLongEdge
-    }
-
-    func render(url: URL, film: String, paper: String, scanFilm: Bool,
-                settings: RenderSettings, tier: String) throws -> RenderedFrame {
-        if engine == nil {
-            guard let resources = Bundle.main.resourceURL?.appendingPathComponent("engine"),
-                  let created = spk_engine_create(resources.path, nil) else {
-                throw RenderError.message("胶片引擎启动失败：\(String(cString: spk_last_error(nil)))")
-            }
-            engine = created
-        }
-        if frameURL != url {
-            try decode(url)
-            frameURL = url
-        }
-        if let session { spk_session_release(session) }
-        session = nil
-
-        var wire: [String: Any] = [
-            "film_stock": film,
-            "print_stock": paper,
-            "scan_film": scanFilm,
-            "input_color_space": "sRGB",
-            "input_cctf_decoding": false,
-            "output_color_space": "Display P3",
-            "preview_long_edge": previewLongEdge,
-        ]
-        wire.merge(settings.wire) { _, new in new }
-        if !scanFilm, paper == "ilford_multigrade_iv_rc",
-           let grade = PaperGrades.bundled?.grades[settings.paperGrade] {
-            wire["c_filter_neutral"] = 0
-            wire["m_filter_neutral"] = grade.m_filter_neutral
-            wire["y_filter_neutral"] = grade.y_filter_neutral
-            wire["print_exposure"] = settings.printExposure * grade.print_exposure
-            wire["grain_sublayers_active"] = false
-        }
-        let json = try JSONSerialization.data(withJSONObject: wire)
-        guard let delta = String(data: json, encoding: .utf8) else {
-            throw RenderError.message("无法编码胶片设置")
-        }
-        var reply: UnsafeMutablePointer<CChar>?
-        let opened = pixels.withUnsafeBufferPointer { buffer -> OpaquePointer? in
-            var input = spk_image(data: buffer.baseAddress,
-                                  width: UInt32(width), height: UInt32(height),
-                                  channels: 4)
-            return spk_open(engine, &input, delta, &reply)
-        }
-        if let reply { spk_string_free(reply) }
-        guard let opened else { throw failure("无法打开照片") }
-        session = opened
-        var result = spk_result()
-        guard spk_reprint(opened, tier, &result) == SPK_OK else {
-            throw failure("冲印失败")
-        }
-        defer { spk_result_free(&result) }
-        guard let source = result.rgba16, result.width > 0, result.height > 0 else {
-            throw RenderError.message("引擎没有返回像素")
-        }
-        let w = Int(result.width)
-        let h = Int(result.height)
-        let stride = Int(result.row_stride_px)
-        var bytes = Data(count: w * h * 4)
-        bytes.withUnsafeMutableBytes { raw in
-            guard let destination = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            for y in 0..<h {
-                for x in 0..<w {
-                    let input = (y * stride + x) * 4
-                    let output = (y * w + x) * 4
-                    destination[output] = UInt8(truncatingIfNeeded: source[input] >> 8)
-                    destination[output + 1] = UInt8(truncatingIfNeeded: source[input + 1] >> 8)
-                    destination[output + 2] = UInt8(truncatingIfNeeded: source[input + 2] >> 8)
-                    destination[output + 3] = 255
-                }
-            }
-        }
-        return RenderedFrame(pixels: bytes, width: w, height: h)
-    }
-
-    private func failure(_ prefix: String) -> RenderError {
-        .message("\(prefix)：\(String(cString: spk_last_error(engine)))")
-    }
-
-    private func decode(_ url: URL) throws {
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        guard var image = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else {
-            throw RenderError.message("无法解码照片；请尝试 JPEG、HEIC 或受系统支持的 RAW")
-        }
-        let longEdge = max(image.extent.width, image.extent.height)
-        if longEdge > maxEdge {
-            image = image.transformed(by: CGAffineTransform(scaleX: maxEdge / longEdge,
-                                                             y: maxEdge / longEdge))
-        }
-        let bounds = image.extent.integral
-        let w = Int(bounds.width)
-        let h = Int(bounds.height)
-        guard w > 0, h > 0, let linear = CGColorSpace(name: CGColorSpace.linearSRGB) else {
-            throw RenderError.message("照片尺寸或色彩空间无效")
-        }
-        var decoded = [Float](repeating: 0, count: w * h * 4)
-        let context = CIContext(options: [.workingColorSpace: linear, .outputColorSpace: linear])
-        context.render(image, toBitmap: &decoded, rowBytes: w * 4 * MemoryLayout<Float>.size,
-                       bounds: bounds, format: .RGBAf, colorSpace: linear)
-        pixels = decoded
-        width = w
-        height = h
-    }
-}
-
-private struct Stock: Identifiable, Decodable {
-    let id: String
-    let label: String
-    let originalName: String
-    let targetPrint: String
-    let category: String
-    let positive: Bool
-    let strongHalation: Bool
-    let calibratedPapers: [String]
-
-    var iso: Int {
-        originalName.split(whereSeparator: { !$0.isNumber })
-            .compactMap { Int($0) }
-            .first(where: { $0 >= 25 }) ?? Int.max
     }
 }
 
@@ -299,12 +33,62 @@ private enum StockSort: String {
     }
 }
 
+private struct ThumbnailRequest: Equatable {
+    let url: URL
+    let recipe: RenderRecipe
+}
+
 private struct StockPreviewCard: View {
     let stock: Stock
     let chosen: Bool
     let available: Bool
     let isFilm: Bool
+    let photo: ImportedPhoto?
+    let candidate: RenderRecipe
+    let thumbnails: FilmEngine
+    let paused: Bool
+    let favorite: Bool
+    let toggleFavorite: () -> Void
     let action: () -> Void
+    @State private var lastRequest: ThumbnailRequest?
+    @State private var thumbnail: CGImage?
+    @State private var failed: ThumbnailRequest?
+
+    private var request: ThumbnailRequest? {
+        guard available, let photo else { return nil }
+        return ThumbnailRequest(url: photo.url, recipe: candidate)
+    }
+
+    @ViewBuilder private var artwork: some View {
+        if let request {
+            if lastRequest == request, let thumbnail {
+                Image(uiImage: candidate.framing.display(thumbnail)).resizable().scaledToFill()
+            } else if failed == request {
+                Text("预览不可用").font(.caption).foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small).tint(.white)
+            }
+        } else if let url = Bundle.main.url(forResource: stock.id, withExtension: "jpg",
+                                            subdirectory: isFilm ? "StockPreviews/films" : "StockPreviews/papers"),
+                  let image = UIImage(contentsOfFile: url.path) {
+            Image(uiImage: image).resizable().scaledToFill()
+        }
+    }
+
+    private func makeThumbnail() async {
+        guard let request, lastRequest != request, let photo else { return }
+        defer { withExtendedLifetime(photo) {} }
+        do {
+            try await Task.sleep(for: .milliseconds(180))
+            let result = try await thumbnails.render(url: request.url, recipe: request.recipe)
+            try Task.checkCancellation()
+            thumbnail = try result.image()
+            lastRequest = request
+            failed = nil
+        } catch {
+            if !Task.isCancelled { failed = request }
+        }
+    }
 
     var body: some View {
         Button(action: action) {
@@ -319,15 +103,9 @@ private struct StockPreviewCard: View {
                             startPoint: .topLeading, endPoint: .bottomTrailing
                         )
                     )
-                if let url = Bundle.main.url(forResource: stock.id, withExtension: "jpg",
-                                              subdirectory: isFilm ? "StockPreviews/films" : "StockPreviews/papers"),
-                   let image = UIImage(contentsOfFile: url.path) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 160, height: 114)
-                        .clipped()
-                }
+                artwork
+                    .frame(width: 160, height: 114)
+                    .clipped()
                 LinearGradient(
                     colors: [.clear, .black.opacity(0.86)],
                     startPoint: .top, endPoint: .bottom
@@ -361,24 +139,29 @@ private struct StockPreviewCard: View {
         .opacity(available ? 1 : 0.36)
         .accessibilityLabel(available ? stock.label : "\(stock.label)，当前胶片不可搭配")
         .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-}
-
-private struct StockCatalog: Decodable {
-    let films: [Stock]
-    let papers: [Stock]
-
-    static func load() -> StockCatalog {
-        guard let url = Bundle.main.url(forResource: "stock-catalog", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let catalog = try? JSONDecoder().decode(StockCatalog.self, from: data) else {
-            return StockCatalog(films: [], papers: [])
+        .accessibilityValue(request != nil && request == lastRequest ? "当前照片预览" : "")
+        .overlay(alignment: .topTrailing) {
+            if isFilm {
+                Button(action: toggleFavorite) {
+                    Image(systemName: favorite ? "star.fill" : "star")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(favorite ? DarkroomStyle.accent : .white)
+                        .frame(width: 28, height: 28)
+                        .background(.black.opacity(0.48), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((favorite ? "取消收藏" : "收藏") + stock.label)
+                .accessibilityIdentifier("favorite.\(stock.id)")
+            }
         }
-        return catalog
+        .task(id: paused ? nil : request, priority: .utility) {
+            if !paused { await makeThumbnail() }
+        }
     }
 }
 
-private enum DarkroomStyle {
+enum DarkroomStyle {
     static let background = Color(red: 0.055, green: 0.060, blue: 0.064)
     static let panel = Color(red: 0.105, green: 0.110, blue: 0.114)
     static let accent = Color(red: 0.91, green: 0.72, blue: 0.47)
@@ -409,16 +192,6 @@ private struct ExportRecord: Identifiable {
     let url: URL
     let date: Date
     var id: URL { url }
-
-    var thumbnail: UIImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: 480,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-              ] as CFDictionary) else { return nil }
-        return UIImage(cgImage: image)
-    }
 }
 
 private enum EditPanel: String, CaseIterable {
@@ -436,16 +209,43 @@ private enum EditPanel: String, CaseIterable {
 }
 
 private struct EditorView: View {
-    @State private var selectedURL: URL?
+    @State private var photo: ImportedPhoto?
+    @State private var displayedRecipe: RenderRecipe?
+    @State private var drafts = DraftStore()
+    @State private var draftTask: Task<Void, Never>?
+    @State private var draftStatus = "自动草稿"
+    @State private var didCheckDraft = false
+    @State private var confirmDiscard = false
+    @State private var draftError: String?
+    @AppStorage("draftsEnabled") private var draftsEnabled = true
+    @AppStorage("editorHistogram") private var editorHistogram = false
+    @AppStorage("colorHistogram") private var colorHistogram = true
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var previewTask: Task<Void, Never>?
+    @State private var isImporting = false
+    @State private var isExporting = false
+    @State private var savedNotice = false
+    @State private var confirmRemoval = false
+    @State private var removalError = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var preview: CGImage?
+    @State private var original: CGImage?
+    @State private var inputSize = CGSize.zero
+    @State private var edits = EditHistory(.initial)
+    @State private var isSliding = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var showingHistory = false
     @State private var records: [ExportRecord] = []
     @State private var selectedRecord: ExportRecord?
-    @State private var isWorking = false
+    private var isWorking: Bool { isImporting || isExporting || previewTask != nil }
     @State private var error: String?
     @State private var activePanel: EditPanel = .film
     @State private var showingAdjustments = false
+    @State private var showingColor = false
+    @State private var showingCrop = false
+    @State private var showingExport = false
+    @State private var pendingExport = false
+    @State private var exportOptions = ExportOptions()
     @State private var showingStockOrder = false
     @State private var showingStockBrowser = false
     @State private var browsingFilm = true
@@ -459,30 +259,46 @@ private struct EditorView: View {
     @AppStorage("paperCustomOrder") private var paperOrder = ""
     @AppStorage("filmRecentUse") private var filmRecentUse = ""
     @AppStorage("paperRecentUse") private var paperRecentUse = ""
-    @State private var film = "kodak_portra_400"
-    @State private var paper = "kodak_portra_endura"
-    @State private var scanFilm = false
-    @State private var settings = RenderSettings()
+    @State private var recipe = RenderRecipe.initial
     @State private var engine = FilmEngine()
+    @State private var thumbnails = FilmEngine(maxEdge: 320, previewLongEdge: 800)
+    @State private var library = RecipeLibrary()
+    @State private var showingRecipes = false
+    @State private var showingBatch = false
+    @State private var favoritesOnly = false
 
     private let catalog = StockCatalog.load()
+    private var film: String { recipe.film }
+    private var paper: String { recipe.paper }
+    private var scanFilm: Bool { recipe.scanFilm }
+    private var settings: RenderSettings { recipe.settings }
 
-    var body: some View {
-        GeometryReader { geometry in
-            let compact = geometry.size.height < 690
+    private var selectedGrade: PaperGrades.Grade? {
+        recipe.usesGrades ? PaperGrades.bundled?.grades[settings.paperGrade] : nil
+    }
+
+    private var printRange: ClosedRange<Double> {
+        settings.exposureRange(grade: selectedGrade)
+    }
+
+    private func editorLayout(_ size: CGSize) -> some View {
+        let wide = size.width > size.height
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        let panelHeight = wide ? max(180, size.height - 100) : (size.height < 690 ? 208 : 242)
+        return layout {
             VStack(spacing: 0) {
                 header
-                    .padding(.horizontal, 22)
+                    .padding(.horizontal, wide ? 12 : 22)
                     .padding(.top, 8)
-                    .padding(.bottom, 14)
-
-                photoStage
+                    .padding(.bottom, wide ? 8 : 14)
+                photoStage()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 16)
-
+                    .padding(.horizontal, wide ? 8 : 18)
+                    .padding(.bottom, wide ? 8 : 16)
+            }
+            VStack(spacing: 0) {
                 controls
-                    .frame(height: compact ? 208 : 242)
+                    .frame(height: panelHeight)
                     .frame(maxWidth: .infinity)
                     .background(DarkroomStyle.panel, in: RoundedRectangle(cornerRadius: 28))
                     .overlay {
@@ -491,42 +307,154 @@ private struct EditorView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
-
                 bottomNavigation
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(DarkroomStyle.background.ignoresSafeArea())
-            .preferredColorScheme(.dark)
-            .tint(DarkroomStyle.accent)
-            .onChange(of: selectedPhoto) { _, item in
-                guard let item else { return }
-                importPhoto(item)
-            }
-            .sheet(isPresented: $showingHistory) {
-                historyView
-            }
-            .sheet(isPresented: $showingAdjustments) {
-                adjustmentSheet
-            }
-            .sheet(isPresented: $showingStockOrder) {
-                stockOrderSheet
-            }
-            .sheet(isPresented: $showingStockBrowser) {
-                stockBrowserSheet
-            }
-            .alert("无法完成冲印", isPresented: Binding(
-                get: { error != nil },
-                set: { if !$0 { error = nil } }
-            )) {
-                Button("好") { error = nil }
-            } message: {
-                Text(error ?? "")
-            }
+            .frame(width: wide ? min(382, size.width * 0.49) : nil)
         }
     }
 
+    var body: some View {
+        GeometryReader { geometry in
+            editorLayout(geometry.size)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(DarkroomStyle.background.ignoresSafeArea())
+                .preferredColorScheme(.dark)
+                .tint(DarkroomStyle.accent)
+                .disabled(isImporting || isExporting)
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    Task {
+                        await thumbnails.releaseResources()
+                        await engine.releaseResources()
+                    }
+                }
+                .task { await restoreDraft() }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active && !isImporting {
+                        finishSlider()
+                        if recipe != displayedRecipe { saveDraft(recipe) }
+                    }
+                }
+                .onChange(of: displayedRecipe) { _, completed in
+                    if let completed, !isSliding, completed == recipe && !isImporting {
+                        saveDraft(completed)
+                    }
+                }
+                .onDisappear {
+                    previewTask?.cancel()
+                    previewTask = nil
+                }
+                .onAppear {
+                    if displayedRecipe != recipe { schedulePreview() }
+                }
+                .onChange(of: recipe) { previous, next in
+                    if previous.film != next.film && !library.favorites.contains(next.film) {
+                        favoritesOnly = false
+                    }
+                    if !isSliding { edits.commit(next) }
+                    schedulePreview(interactive: isSliding)
+                }
+                .onChange(of: selectedPhoto) { _, item in
+                    guard let item else { return }
+                    importPhoto(item)
+                }
+                .sheet(isPresented: $showingRecipes) {
+                    RecipeShelf(library: library, current: recipe.unframed, catalog: catalog) { saved in
+                        var next = saved
+                        next.framing = recipe.framing
+                        recipe = next
+                        markUsed(saved.film, isFilm: true)
+                        if !saved.scanFilm { markUsed(saved.paper, isFilm: false) }
+                    }
+                }
+                .sheet(isPresented: $showingBatch) {
+                    BatchPrintView(recipe: recipe, title: catalog.description(of: recipe),
+                                   recipeName: library.recipes.first { $0.recipe == recipe.unframed }?.name,
+                                   engine: engine, options: $exportOptions)
+                        .task { await thumbnails.releaseResources() }
+                }
+                .sheet(isPresented: $showingCrop) {
+                    if let preview {
+                        CropEditor(image: preview, draft: recipe.framing) { recipe.framing = $0 }
+                    }
+                }
+                .sheet(isPresented: $showingColor, onDismiss: finishSlider) {
+                    colorSheet
+                }
+                .sheet(isPresented: $showingExport, onDismiss: {
+                    if pendingExport { pendingExport = false; exportPhoto() }
+                }) {
+                    if let preview {
+                        ExportSheet(options: $exportOptions, image: preview, inputSize: inputSize,
+                                    framing: recipe.framing,
+                                    title: catalog.description(of: recipe)) {
+                            pendingExport = true
+                            showingExport = false
+                        }
+                    }
+                }
+                .sheet(isPresented: $showingHistory) {
+                    historyView
+                }
+                .sheet(isPresented: $showingAdjustments, onDismiss: finishSlider) {
+                    adjustmentSheet
+                }
+                .sheet(isPresented: $showingStockOrder) {
+                    stockOrderSheet
+                }
+                .sheet(isPresented: $showingStockBrowser) {
+                    stockBrowserSheet
+                }
+                .confirmationDialog("关闭自动保存并删除本机草稿？", isPresented: $confirmDiscard,
+                                    titleVisibility: .visible) {
+                    Button("关闭并删除草稿", role: .destructive) { discardDraft() }
+                    Button("取消", role: .cancel) { }
+                } message: {
+                    Text("当前照片仍可继续编辑，原片、已保存的配方和导出记录都会保留。")
+                }
+                .alert("已保存到系统相册", isPresented: $savedNotice) {
+                    Button("好") { }
+                }
+                .alert("暗房提示", isPresented: Binding(
+                    get: { error != nil },
+                    set: { if !$0 { error = nil } }
+                )) {
+                    Button("好") { error = nil }
+                } message: {
+                    Text(error ?? "")
+                }
+        }
+    }
+
+    private var editActions: some View {
+        HStack(spacing: 0) {
+            Button {
+                if let previous = edits.undo() { recipe = previous }
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .frame(width: 40, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!edits.canUndo)
+            .accessibilityLabel("撤销")
+            .accessibilityIdentifier("editor.undo")
+            Button {
+                if let next = edits.redo() { recipe = next }
+            } label: {
+                Image(systemName: "arrow.uturn.forward")
+                    .frame(width: 40, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!edits.canRedo)
+            .accessibilityLabel("重做")
+            .accessibilityIdentifier("editor.redo")
+        }
+        .font(.system(size: 17, weight: .medium))
+        .buttonStyle(.borderless)
+        .disabled(isSliding)
+    }
+
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("SPECTRAL")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -536,39 +464,41 @@ private struct EditorView: View {
                     .font(.system(size: 29, weight: .semibold, design: .serif))
                     .foregroundStyle(.white)
             }
-            Spacer()
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            Spacer(minLength: 0)
+            if photo != nil || edits.canUndo || edits.canRedo {
+                editActions
+                    .background(.white.opacity(0.065), in: Capsule())
+            }
             PhotosPicker(selection: $selectedPhoto, matching: .images,
                          preferredItemEncoding: .current) {
                 Label("相册", systemImage: "photo.badge.plus")
                     .labelStyle(.iconOnly)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 26, height: 32)
             }
             .modifier(GlassActionStyle())
             .accessibilityLabel("从相册选取照片")
             Button {
-                process(tier: "full")
+                showingExport = true
             } label: {
                 Image(systemName: "square.and.arrow.up")
-                    .frame(width: 36, height: 36)
+                    .frame(width: 26, height: 32)
             }
             .modifier(GlassActionStyle())
             .accessibilityLabel("导出到相册")
-            .disabled(selectedURL == nil || isWorking)
+            .disabled(photo == nil || isWorking || isSliding || displayedRecipe != recipe)
         }
     }
 
-    private var photoStage: some View {
+    private func photoStage(inSheet: Bool = false) -> some View {
         GeometryReader { area in
             ZStack {
                 RoundedRectangle(cornerRadius: 18)
                     .fill(Color.black.opacity(0.38))
-                if let preview {
-                    Image(decorative: preview, scale: 1)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: area.size.width - 24, maxHeight: area.size.height - 24)
-                        .shadow(color: .black.opacity(0.5), radius: 20, y: 9)
-                        .accessibilityLabel("冲印预览")
+                if let preview, let original {
+                    PhotoCanvas(edited: preview, original: original, framing: recipe.framing)
+                        .id(photo?.url)
                 } else {
                     VStack(spacing: 18) {
                         Image(systemName: "photo.artframe")
@@ -596,10 +526,10 @@ private struct EditorView: View {
                     }
                     .padding(18)
                 }
-                if isWorking {
+                if isImporting || isExporting {
                     Color.black.opacity(0.35)
                         .clipShape(RoundedRectangle(cornerRadius: 18))
-                    ProgressView("正在冲印")
+                    ProgressView(isImporting ? "正在导入" : "正在导出")
                         .tint(DarkroomStyle.accent)
                         .padding(18)
                         .background(.regularMaterial, in: Capsule())
@@ -607,13 +537,23 @@ private struct EditorView: View {
             }
             .frame(width: area.size.width, height: area.size.height)
             .clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay(alignment: .topLeading) {
-                if preview != nil {
-                    Text("LIVE PREVIEW")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .tracking(1.5)
-                        .foregroundStyle(.white.opacity(0.8))
-                        .padding(12)
+            .overlay(alignment: .bottomTrailing) {
+                if let preview, !isImporting && !isExporting,
+                   inSheet || (!showingColor && !showingAdjustments) {
+                    HistogramOverlay(image: preview, framing: recipe.framing,
+                                     visible: showingColor ? $colorHistogram : $editorHistogram)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if previewTask != nil && !isSliding {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                        .padding(8)
+                        .background(.black.opacity(0.55), in: Circle())
+                        .padding(10)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel("正在更新预览")
                 }
             }
         }
@@ -626,9 +566,26 @@ private struct EditorView: View {
                     .font(.system(size: 16, weight: .semibold, design: .serif))
                     .foregroundStyle(.white)
                 Spacer()
-                Text(activePanel == .adjust ? "松开滑块后冲印" : "点选后自动冲印")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DarkroomStyle.muted)
+                HStack(spacing: 15) {
+                    if photo != nil {
+                        Button { showingCrop = true } label: { Label("裁剪", systemImage: "crop") }
+                            .disabled(isWorking)
+                            .accessibilityIdentifier("editor.crop")
+                    }
+                    Button { showingRecipes = true } label: {
+                        Label("配方", systemImage: "bookmark")
+                    }
+                    .accessibilityIdentifier("editor.recipes")
+                    Button { showingBatch = true } label: {
+                        Label("批量冲印", systemImage: "square.stack")
+                    }
+                    .disabled(isWorking)
+                    .accessibilityIdentifier("editor.batch")
+                }
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .disabled(isSliding)
             }
             .padding(.horizontal, 24)
             .padding(.top, 18)
@@ -654,16 +611,24 @@ private struct EditorView: View {
                         }
                     case .adjust:
                         VStack(alignment: .leading, spacing: 8) {
-                            adjustment("胶片曝光", value: $settings.exposure, range: -8...8,
+                            adjustment("胶片曝光", value: $recipe.settings.exposure, range: -8...8,
                                        format: "%.1f EV")
-                            adjustment("印相曝光", value: $settings.printExposure, range: 0.05...4,
-                                       format: "%.2f")
-                            Button {
-                                showingAdjustments = true
-                            } label: {
-                                Label("展开全部微调参数", systemImage: "slider.horizontal.3")
-                                    .font(.system(size: 13, weight: .medium))
+                            if !scanFilm {
+                                adjustment("印相曝光", value: $recipe.settings.printExposure, range: printRange,
+                                           format: "%.2f")
                             }
+                            HStack {
+                                Button { showingColor = true } label: {
+                                    Label("调色与效果", systemImage: "chart.line.uptrend.xyaxis")
+                                }
+                                .accessibilityIdentifier("editor.color")
+                                Spacer()
+                                Button { showingAdjustments = true } label: {
+                                    Label("全部参数", systemImage: "slider.horizontal.3")
+                                }
+                                .accessibilityLabel("展开全部微调参数")
+                            }
+                            .font(.system(size: 13, weight: .medium))
                             .padding(.horizontal, 24)
                         }
                     }
@@ -676,13 +641,12 @@ private struct EditorView: View {
 
             HStack(spacing: 7) {
                 Circle()
-                    .fill(selectedURL == nil ? DarkroomStyle.muted : DarkroomStyle.accent)
+                    .fill(photo == nil ? DarkroomStyle.muted : DarkroomStyle.accent)
                     .frame(width: 6, height: 6)
-                Text(selectedURL == nil ? "等待照片" : "已载入 · 调整后自动冲印")
+                Text(photo == nil ? "等待照片" : "长按对比 · 双指缩放")
                     .font(.system(size: 11, weight: .medium))
                 Spacer()
-                Text(pairStatus)
-                    .font(.system(size: 11))
+                draftMenu
             }
             .foregroundStyle(DarkroomStyle.muted)
             .padding(.horizontal, 24)
@@ -691,9 +655,33 @@ private struct EditorView: View {
         }
     }
 
-    private var pairStatus: String {
-        if scanFilm { return "直接扫描" }
-        return "原片保留"
+    private var draftMenu: some View {
+        Menu {
+            if draftsEnabled {
+                Section("本机仅保留最近一张照片和编辑参数") {
+                    if let draftError { Text(draftError) }
+                    if photo != nil {
+                        Button("立即保存", systemImage: "square.and.arrow.down") { saveDraft(recipe) }
+                    }
+                    Button("关闭并删除草稿", systemImage: "trash", role: .destructive) {
+                        confirmDiscard = true
+                    }
+                }
+            } else {
+                Button("开启自动保存", systemImage: "doc.badge.plus") {
+                    draftsEnabled = true
+                    draftStatus = "自动草稿"
+                    saveDraft(recipe)
+                }
+            }
+        } label: {
+            Label(draftsEnabled ? draftStatus : "草稿已关闭",
+                  systemImage: !draftsEnabled ? "doc" : (draftError == nil ? "doc.badge.clock" : "exclamationmark.triangle"))
+                .font(.system(size: 11))
+                .foregroundStyle(draftError == nil ? DarkroomStyle.muted : .orange)
+                .contentShape(Rectangle().inset(by: -8))
+        }
+        .accessibilityIdentifier("editor.draft")
     }
 
     private var selectedFilm: Stock? {
@@ -777,16 +765,26 @@ private struct EditorView: View {
     private func stockChoices(_ stocks: [Stock], subtitle: String, isFilm: Bool) -> some View {
         let sort = StockSort(rawValue: isFilm ? filmSort : paperSort) ?? .defaultOrder
         let sorted = orderedStocks(stocks, isFilm: isFilm)
-        let ordered = isFilm ? sorted : sorted.filter(isPaperCompatible)
+        let filtered = favoritesOnly ? sorted.filter { library.favorites.contains($0.id) } : sorted
+        let ordered = isFilm ? filtered : sorted.filter(isPaperCompatible)
             + sorted.filter { !isPaperCompatible($0) }
         let selected = isFilm ? film : paper
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(subtitle)
+                Text(photo == nil ? subtitle : "本片预览")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .tracking(2)
                     .foregroundStyle(DarkroomStyle.muted)
                 Spacer()
+                if isFilm {
+                    Button {
+                        favoritesOnly.toggle()
+                    } label: {
+                        Label(favoritesOnly ? "全部" : "收藏", systemImage: favoritesOnly ? "square.grid.2x2" : "star.fill")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .accessibilityIdentifier("editor.favorites")
+                }
                 Button {
                     browsingFilm = isFilm
                     stockQuery = ""
@@ -820,16 +818,29 @@ private struct EditorView: View {
                 }
                 .accessibilityLabel("材料排序")
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
             .padding(.horizontal, 24)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 10) {
+                        if isFilm && ordered.isEmpty && favoritesOnly {
+                            Button("还没有收藏，返回全部胶片点亮星标") { favoritesOnly = false }
+                                .font(.subheadline)
+                                .frame(height: 114)
+                        }
                         ForEach(ordered) { stock in
                             let chosen = selected == stock.id
                             let available = isFilm || isPaperCompatible(stock)
                             StockPreviewCard(
                                 stock: stock, chosen: chosen, available: available,
-                                isFilm: isFilm
+                                isFilm: isFilm, photo: photo,
+                                candidate: recipe.selecting(stock, isFilm: isFilm),
+                                thumbnails: thumbnails,
+                                paused: isWorking || isSliding || showingBatch || showingRecipes || showingHistory
+                                    || showingCrop || showingColor || showingExport,
+                                favorite: library.favorites.contains(stock.id),
+                                toggleFavorite: { toggleFavorite(stock) }
                             ) {
                                 chooseStock(stock, isFilm: isFilm)
                             }
@@ -852,6 +863,10 @@ private struct EditorView: View {
                         proxy.scrollTo(id, anchor: .center)
                     }
                 }
+                .onChange(of: favoritesOnly) { _, _ in
+                    let target = ordered.contains { $0.id == selected } ? selected : ordered.first?.id
+                    if let target { DispatchQueue.main.async { proxy.scrollTo(target, anchor: .center) } }
+                }
                 .onChange(of: sort) { _, _ in
                     DispatchQueue.main.async { proxy.scrollTo(selected, anchor: .center) }
                 }
@@ -860,26 +875,21 @@ private struct EditorView: View {
         }
     }
 
+    private func toggleFavorite(_ stock: Stock) {
+        do {
+            try library.toggleFavorite(stock.id)
+            if library.favorites.isEmpty { favoritesOnly = false }
+        } catch { self.error = error.localizedDescription }
+    }
+
     private func chooseStock(_ stock: Stock, isFilm: Bool) {
+        guard isFilm || isPaperCompatible(stock) else { return }
+        recipe = recipe.selecting(stock, isFilm: isFilm)
         if isFilm {
-            film = stock.id
             markUsed(stock.id, isFilm: true)
-            if stock.positive {
-                scanFilm = true
-            } else {
-                scanFilm = false
-                if stock.calibratedPapers.contains(stock.targetPrint) {
-                    paper = stock.targetPrint
-                    markUsed(paper, isFilm: false)
-                }
-            }
-        } else {
-            guard isPaperCompatible(stock) else { return }
-            paper = stock.id
-            scanFilm = false
-            markUsed(stock.id, isFilm: false)
+            if !library.favorites.contains(stock.id) { favoritesOnly = false }
         }
-        if selectedURL != nil { process(tier: "live") }
+        if !scanFilm { markUsed(paper, isFilm: false) }
     }
 
     private func isPaperCompatible(_ stock: Stock) -> Bool {
@@ -984,7 +994,7 @@ private struct EditorView: View {
 
     private var browserCategories: [String] {
         if browsingFilm {
-            return ["全部", "彩色负片", "电影负片", "黑白胶片", "反转片"]
+            return ["全部", "我的收藏", "彩色负片", "电影负片", "黑白胶片", "反转片"]
         }
         let available = Set(catalog.papers.map(\.category))
         return ["全部", "推荐搭配", "彩色相纸", "电影拷贝", "黑白相纸"]
@@ -998,7 +1008,9 @@ private struct EditorView: View {
             + sorted.filter { !isPaperCompatible($0) }
         return ordered.filter { stock in
             let matchesCategory: Bool
-            if browserCategory == "推荐搭配" {
+            if browserCategory == "我的收藏" {
+                matchesCategory = library.favorites.contains(stock.id)
+            } else if browserCategory == "推荐搭配" {
                 matchesCategory = stock.id == selectedFilm?.targetPrint
             } else {
                 matchesCategory = browserCategory == "全部" || stock.category == browserCategory
@@ -1057,6 +1069,9 @@ private struct EditorView: View {
                                                          ? DarkroomStyle.accent : .secondary)
                                 }
                                 Spacer(minLength: 0)
+                                if browsingFilm && library.favorites.contains(stock.id) {
+                                    Image(systemName: "star.fill").foregroundStyle(DarkroomStyle.accent)
+                                }
                                 if stock.id == (browsingFilm ? film : paper) {
                                     Image(systemName: "checkmark.circle.fill")
                                         .foregroundStyle(DarkroomStyle.accent)
@@ -1082,6 +1097,19 @@ private struct EditorView: View {
         }
     }
 
+    private func constrainSettings() {
+        let grade = selectedGrade
+        recipe.settings.constrain(grade: grade)
+    }
+
+    private func finishSlider() {
+        guard isSliding else { return }
+        isSliding = false
+        edits.commit(recipe)
+        if recipe == displayedRecipe { saveDraft(recipe) }
+        schedulePreview()
+    }
+
     private func adjustment(_ title: String, value: Binding<Double>,
                             range: ClosedRange<Double>, format: String) -> some View {
         VStack(spacing: 2) {
@@ -1095,106 +1123,161 @@ private struct EditorView: View {
             }
             .font(.system(size: 13, weight: .medium))
             Slider(value: value, in: range) { editing in
-                if !editing && selectedURL != nil { process(tier: "live") }
+                if editing { isSliding = true } else { finishSlider() }
             }
+            .accessibilityLabel(title)
+            .accessibilityValue(String(format: format, value.wrappedValue))
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, showingAdjustments ? 0 : 24)
     }
 
     private func switchAdjustment(_ title: String, value: Binding<Bool>) -> some View {
         Toggle(title, isOn: value)
             .font(.system(size: 14))
-            .onChange(of: value.wrappedValue) { _, _ in
-                if selectedURL != nil { process(tier: "live") }
-            }
     }
 
-    private var adjustmentSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    adjustmentGroup("拍摄与底片") {
-                        switchAdjustment("自动测光", value: $settings.autoExposure)
-                        adjustment("胶片曝光", value: $settings.exposure, range: -8...8, format: "%.1f EV")
-                        adjustment("画幅宽度", value: $settings.filmFormat, range: 4...200, format: "%.0f mm")
-                        adjustment("镜头模糊", value: $settings.lensBlur, range: 0...50, format: "%.1f µm")
-                        adjustment("底片曲线", value: $settings.densityGamma, range: 0.2...4, format: "%.2f")
-                        adjustment("扫描镜头模糊", value: $settings.scannerBlur, range: 0...20,
-                                   format: "%.1f")
-                    }
-                    adjustmentGroup("场景宽容度") {
-                        switchAdjustment("启用宽容度映射", value: $settings.latitudeActive)
-                        adjustment("高光拐点", value: $settings.highlightKnee, range: -4...8,
-                                   format: "%+.1f EV")
-                        adjustment("高光空间", value: $settings.highlightRoom, range: 0...8,
-                                   format: "%.1f EV")
-                        adjustment("暗部拐点", value: $settings.shadowKnee, range: -8...4,
-                                   format: "%+.1f EV")
-                        adjustment("暗部空间", value: $settings.shadowRoom, range: 0...8,
-                                   format: "%.1f EV")
-                        adjustment("过渡柔和度", value: $settings.latitudeRolloff, range: 1...4,
-                                   format: "%.1f")
-                    }
+    private var adjustmentList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                adjustmentGroup("拍摄与底片") {
+                    switchAdjustment("自动测光", value: $recipe.settings.autoExposure)
+                    adjustment("胶片曝光", value: $recipe.settings.exposure, range: -8...8, format: "%.1f EV")
+                    adjustment("画幅宽度", value: $recipe.settings.filmFormat, range: 4...200, format: "%.0f mm")
+                    adjustment("镜头模糊", value: $recipe.settings.lensBlur, range: 0...50, format: "%.1f µm")
+                    adjustment("底片曲线", value: $recipe.settings.densityGamma, range: 0.2...4, format: "%.2f")
+                    adjustment("扫描镜头模糊", value: $recipe.settings.scannerBlur, range: 0...20,
+                               format: "%.1f")
+                }
+                adjustmentGroup("场景宽容度") {
+                    switchAdjustment("启用宽容度映射", value: $recipe.settings.latitudeActive)
+                    adjustment("高光拐点", value: $recipe.settings.highlightKnee, range: settings.highlightRange,
+                               format: "%+.1f EV")
+                    adjustment("高光空间", value: $recipe.settings.highlightRoom, range: 0...8,
+                               format: "%.1f EV")
+                    adjustment("暗部拐点", value: $recipe.settings.shadowKnee, range: settings.shadowRange,
+                               format: "%+.1f EV")
+                    adjustment("暗部空间", value: $recipe.settings.shadowRoom, range: 0...8,
+                               format: "%.1f EV")
+                    adjustment("过渡柔和度", value: $recipe.settings.latitudeRolloff, range: 1...4,
+                               format: "%.1f")
+                }
+                if !scanFilm {
                     adjustmentGroup("放大与印相") {
                         if paper == "ilford_multigrade_iv_rc" {
-                            Picker("黑白相纸反差等级", selection: $settings.paperGrade) {
+                            Picker("黑白相纸反差等级", selection: Binding(
+                                get: { settings.paperGrade },
+                                set: { grade in
+                                    recipe.settings.paperGrade = grade
+                                    constrainSettings()
+                                }
+                            )) {
                                 ForEach(["00", "0", "1", "2", "3", "4", "5"], id: \.self) {
                                     Text($0).tag($0)
                                 }
                             }
-                            .onChange(of: settings.paperGrade) { _, _ in
-                                if selectedURL != nil { process(tier: "live") }
-                            }
                         }
-                        adjustment("印相曝光", value: $settings.printExposure, range: 0.05...4, format: "%.2f")
-                        adjustment("滤色幅度", value: $settings.filterScale, range: 1...60, format: "%.0f CC")
-                        adjustment("品红滤色", value: $settings.magenta, range: -1...1, format: "%+.2f")
-                        adjustment("黄色滤色", value: $settings.yellow, range: -1...1, format: "%+.2f")
-                        adjustment("预曝光", value: $settings.preflash, range: 0...1, format: "%.2f")
+                        adjustment("印相曝光", value: $recipe.settings.printExposure, range: printRange, format: "%.2f")
+                        adjustment("滤色幅度", value: $recipe.settings.filterScale, range: 1...60, format: "%.0f CC")
+                        adjustment("品红滤色", value: $recipe.settings.magenta, range: -1...1, format: "%+.2f")
+                        adjustment("黄色滤色", value: $recipe.settings.yellow, range: -1...1, format: "%+.2f")
+                        adjustment("预曝光", value: $recipe.settings.preflash, range: 0...1, format: "%.2f")
                     }
-                    adjustmentGroup("胶片质感") {
-                        switchAdjustment("颗粒", value: $settings.grainActive)
-                        adjustment("颗粒强度", value: $settings.grain, range: 0...2, format: "%.2f")
-                        switchAdjustment("光晕", value: $settings.halationActive)
-                        adjustment("光晕面积", value: $settings.halation, range: 0...4, format: "%.2f")
-                        adjustment("高光光晕补偿", value: $settings.halationBoost, range: 0...8,
-                                   format: "%.1f EV")
-                        adjustment("散射", value: $settings.scatter, range: 0...1, format: "%.2f")
-                        switchAdjustment("移除防光晕层", value: $settings.antiHalationRemoved)
-                        switchAdjustment("成色剂耦合", value: $settings.dirActive)
-                        adjustment("耦合强度", value: $settings.dirCouplers, range: 0...4, format: "%.2f")
-                    }
-                    adjustmentGroup("相纸与局部反差") {
-                        switchAdjustment("扫描白点校正", value: $settings.scannerWhite)
-                        switchAdjustment("扫描黑点校正", value: $settings.scannerBlack)
-                        switchAdjustment("相纸眩光", value: $settings.glareActive)
-                        adjustment("眩光面积", value: $settings.glare, range: 0...30, format: "%.1f")
-                        switchAdjustment("反差蒙版", value: $settings.contrastMaskActive)
-                        adjustment("高光", value: $settings.contrastHighlights, range: 0...3, format: "%.2f")
-                        adjustment("阴影", value: $settings.contrastShadows, range: 0...3, format: "%.2f")
-                        adjustment("核心宽度", value: $settings.contrastCore, range: 0...3, format: "%.2f")
-                        adjustment("蒙版尺度", value: $settings.contrastScale, range: 0.002...0.12,
+                }
+                adjustmentGroup("胶片质感") {
+                    switchAdjustment("颗粒", value: $recipe.settings.grainActive)
+                    adjustment("颗粒强度", value: $recipe.settings.grain, range: 0...2, format: "%.2f")
+                    switchAdjustment("光晕", value: $recipe.settings.halationActive)
+                    adjustment("光晕面积", value: $recipe.settings.halation, range: 0...4, format: "%.2f")
+                    adjustment("高光光晕补偿", value: $recipe.settings.halationBoost, range: 0...8,
+                               format: "%.1f EV")
+                    adjustment("散射", value: $recipe.settings.scatter, range: 0...1, format: "%.2f")
+                    switchAdjustment("移除防光晕层", value: $recipe.settings.antiHalationRemoved)
+                    switchAdjustment("成色剂耦合", value: $recipe.settings.dirActive)
+                    adjustment("耦合强度", value: $recipe.settings.dirCouplers, range: 0...4, format: "%.2f")
+                }
+                adjustmentGroup("相纸与局部反差") {
+                    switchAdjustment("扫描白点校正", value: $recipe.settings.scannerWhite)
+                    switchAdjustment("扫描黑点校正", value: $recipe.settings.scannerBlack)
+                    if !scanFilm {
+                        switchAdjustment("相纸眩光", value: $recipe.settings.glareActive)
+                        adjustment("眩光面积", value: $recipe.settings.glare, range: 0...30, format: "%.1f")
+                        switchAdjustment("反差蒙版", value: $recipe.settings.contrastMaskActive)
+                        adjustment("高光", value: $recipe.settings.contrastHighlights, range: 0...3, format: "%.2f")
+                        adjustment("阴影", value: $recipe.settings.contrastShadows, range: 0...3, format: "%.2f")
+                        adjustment("核心宽度", value: $recipe.settings.contrastCore, range: 0...3, format: "%.2f")
+                        adjustment("蒙版尺度", value: $recipe.settings.contrastScale, range: 0.002...0.12,
                                    format: "%.3f")
                     }
-                    Button("恢复默认参数") {
-                        settings = RenderSettings()
-                        if selectedURL != nil { process(tier: "live") }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
+                Button("恢复默认参数") {
+                    recipe.settings = RenderSettings()
+                    recipe.balance = WhiteBalance()
+                    recipe.curve = ToneCurve()
+                    recipe.finish = PrintFinish()
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 20)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
+        }
+    }
+
+    private var colorSheet: some View {
+        let wide = verticalSizeClass == .compact
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        return NavigationStack {
+            layout {
+                if preview != nil {
+                    photoStage(inSheet: true)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minHeight: wide ? 110 : 142)
+                        .padding(.horizontal, 14)
+                }
+                ScrollView {
+                    ColorControls(curve: $recipe.curve, balance: $recipe.balance, finish: $recipe.finish) { active in
+                        if active { isSliding = true } else { finishSlider() }
+                    }
+                }
+                .frame(width: wide && preview != nil ? 370 : nil, height: wide ? nil : 402)
+            }
+            .background(DarkroomStyle.background)
+            .navigationTitle("调色")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { editActions }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { showingColor = false }.accessibilityIdentifier("color.done")
+                }
+            }
+        }
+        .tint(DarkroomStyle.accent)
+    }
+
+    private var adjustmentSheet: some View {
+        let wide = verticalSizeClass == .compact
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        return NavigationStack {
+            layout {
+                if preview != nil {
+                    photoStage(inSheet: true)
+                        .frame(height: wide ? nil : 192)
+                        .padding(.horizontal, wide ? 8 : 18)
+                        .padding(.bottom, 10)
+                }
+                adjustmentList
             }
             .background(DarkroomStyle.background)
             .navigationTitle("微调")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { editActions }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { showingAdjustments = false }
                 }
             }
         }
+        .tint(DarkroomStyle.accent)
     }
 
     private func adjustmentGroup<Content: View>(
@@ -1207,100 +1290,168 @@ private struct EditorView: View {
             content()
         }
         .padding(.vertical, 18)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 16)
         .background(DarkroomStyle.panel, in: RoundedRectangle(cornerRadius: 20))
     }
 
+    private func restoreDraft() async {
+        guard !didCheckDraft else { return }
+        didCheckDraft = true
+        guard draftsEnabled else {
+            // Finish a previous discard even if the app quit during deletion.
+            try? await drafts.discard()
+            return
+        }
+        guard photo == nil, !isImporting else { return }
+        isImporting = true
+        defer { isImporting = false }
+        do {
+            guard let snapshot = try await drafts.load() else { return }
+            guard catalog.supports(snapshot.recipe) else { throw RenderError.message("当前版本不支持草稿中的材料") }
+            let copy = try await ImportedPhoto.restore(from: snapshot.source)
+            try await open(copy, with: snapshot.recipe)
+            await drafts.attachRestoredCopy(copy.url)
+            draftStatus = "已恢复草稿"
+        } catch {
+            draftStatus = "草稿未恢复"
+            draftError = error.localizedDescription
+            self.error = "未能恢复上次编辑，已保留原草稿。" + error.localizedDescription
+        }
+    }
+
+    private func saveDraft(_ request: RenderRecipe) {
+        guard draftsEnabled, let photo else { return }
+        draftTask?.cancel()
+        draftStatus = "保存中…"
+        draftTask = Task { @MainActor in
+            defer { withExtendedLifetime(photo) {} }
+            do {
+                try await drafts.save(source: photo.url, recipe: request)
+                guard !Task.isCancelled else { return }
+                draftError = nil
+                draftStatus = "草稿已保存"
+            } catch {
+                guard !Task.isCancelled else { return }
+                draftError = error.localizedDescription
+                draftStatus = "草稿保存失败"
+            }
+        }
+    }
+
+    private func discardDraft() {
+        draftTask?.cancel()
+        draftsEnabled = false
+        draftTask = Task { @MainActor in
+            do {
+                try await drafts.discard()
+                draftError = nil
+            } catch {
+                draftsEnabled = true
+                draftStatus = "草稿删除失败"
+                draftError = error.localizedDescription
+                self.error = "无法删除本机草稿。" + error.localizedDescription
+            }
+        }
+    }
+
+    private func open(_ next: ImportedPhoto, with request: RenderRecipe) async throws {
+        let images = try await engine.initialImages(url: next.url, recipe: request)
+        photo = next
+        recipe = request
+        inputSize = images.inputSize
+        original = images.original
+        preview = images.edited
+        displayedRecipe = request
+        edits = EditHistory(request)
+    }
+
     private func importPhoto(_ item: PhotosPickerItem) {
-        isWorking = true
-        Task {
-            do {
-                guard let data = try await item.loadTransferable(type: Data.self),
-                      let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-                    throw RenderError.message("无法读取这张照片，请选择 JPEG、HEIC 或系统支持的 RAW")
-                }
-                let contentType = CGImageSourceGetType(source).map { $0 as String }
-                let ext = contentType.flatMap { UTType($0)?.preferredFilenameExtension } ?? "img"
-                let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("spectral-photo-\(UUID().uuidString)")
-                    .appendingPathExtension(ext)
-                try data.write(to: url, options: .atomic)
-                selectedURL = url
+        guard !isImporting, !isExporting else { return }
+        isImporting = true
+        previewTask?.cancel()
+        previewTask = nil
+        Task { @MainActor in
+            defer {
+                isImporting = false
                 selectedPhoto = nil
-                preview = nil
-                isWorking = false
-                process(tier: "live")
+                if displayedRecipe != recipe { schedulePreview() }
+            }
+            do {
+                let next = try await ImportedPhoto.load(item)
+                try await open(next, with: recipe.unframed)
+                saveDraft(recipe)
             } catch {
-                isWorking = false
+                // Keep the previous photo editable if the new file fails.
                 self.error = error.localizedDescription
             }
         }
     }
 
-    private func process(tier: String) {
-        guard let url = selectedURL else { return }
-        isWorking = true
-        let film = film, paper = paper, settings = settings
-        Task {
+    // One in-flight render, with the newest value sampled on each pass.
+    // Waiting for a quiet period on every slider tick would starve the preview.
+    private func schedulePreview(interactive: Bool = false) {
+        guard let photo, !isImporting, !isExporting else { return }
+        if interactive && previewTask != nil { return }
+        previewTask?.cancel()
+        // Geometry normally changes only the viewport. A vignette follows
+        // the crop center, so it must also be re-rendered when framing changes.
+        if recipe == displayedRecipe || (recipe.finish.vignette == 0 && recipe.unframed == displayedRecipe?.unframed) {
+            displayedRecipe = recipe
+            previewTask = nil
+            return
+        }
+        previewTask = Task { @MainActor in
+            defer { if !Task.isCancelled { previewTask = nil } }
             do {
-                let result = try await engine.render(
-                    url: url, film: film, paper: paper, scanFilm: scanFilm,
-                    settings: settings, tier: tier
-                )
-                let picture = try result.image()
-                preview = picture
-                if tier == "full" {
-                    let target = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("SpectralDarkroom-\(UUID().uuidString).jpg")
-                    guard let destination = CGImageDestinationCreateWithURL(
-                        target as CFURL, UTType.jpeg.identifier as CFString, 1, nil
-                    ) else { throw RenderError.message("无法创建 JPEG 文件") }
-                    CGImageDestinationAddImage(destination, picture, [
-                        kCGImageDestinationLossyCompressionQuality: 0.95
-                    ] as CFDictionary)
-                    guard CGImageDestinationFinalize(destination) else {
-                        throw RenderError.message("无法写入 JPEG 文件")
+                if !interactive { try await Task.sleep(for: .milliseconds(25)) }
+                while !Task.isCancelled && self.photo === photo && recipe != displayedRecipe {
+                    let request = recipe
+                    let nextTick = ContinuousClock.now + .milliseconds(50)
+                    let result = try await engine.render(url: photo.url, recipe: request)
+                    try Task.checkCancellation()
+                    guard self.photo === photo else { return }
+                    // While dragging, completed samples appear in order. On release
+                    // or a discrete edit, only the final matching frame may appear.
+                    if request == recipe || (isSliding && interactive) {
+                        preview = try result.image()
+                        displayedRecipe = request
                     }
-                    try await saveToPhotos(target)
-                    let historyURL = try historyDirectory()
-                        .appendingPathComponent(UUID().uuidString)
-                        .appendingPathExtension("jpg")
-                    try FileManager.default.copyItem(at: target, to: historyURL)
-                    records = loadRecords()
+                    if !isSliding { return }
+                    try await Task.sleep(until: nextTick, clock: .continuous)
+                }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func exportPhoto() {
+        guard let photo, !isWorking, !isSliding, displayedRecipe == recipe else { return }
+        let request = recipe, options = exportOptions
+        isExporting = true
+        Task { @MainActor in
+            defer { isExporting = false }
+            do {
+                try await PhotoExport.authorize()
+                if let url = try await PhotoExport.save(photo, recipe: request, options: options, engine: engine) {
+                    records.insert(ExportRecord(url: url, date: Date()), at: 0)
+                    savedNotice = true
+                } else {
+                    self.error = "照片已保存到系统相册，但无法保存应用内的历史记录。"
                 }
             } catch {
                 self.error = error.localizedDescription
             }
-            isWorking = false
         }
-    }
-
-    private func saveToPhotos(_ url: URL) async throws {
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            throw RenderError.message("没有保存到相册的权限；请在系统设置中允许添加照片")
-        }
-        try await PHPhotoLibrary.shared().performChanges {
-            PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)
-        }
-    }
-
-    private func historyDirectory() throws -> URL {
-        let base = try FileManager.default.url(for: .applicationSupportDirectory,
-                                               in: .userDomainMask, appropriateFor: nil,
-                                               create: true)
-            .appendingPathComponent("ExportHistory", isDirectory: true)
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base
     }
 
     private func loadRecords() -> [ExportRecord] {
-        guard let directory = try? historyDirectory(),
+        guard let directory = try? PhotoExport.historyDirectory(),
               let urls = try? FileManager.default.contentsOfDirectory(
                 at: directory, includingPropertiesForKeys: [.creationDateKey],
                 options: [.skipsHiddenFiles]
               ) else { return [] }
-        return urls.filter { $0.pathExtension.lowercased() == "jpg" }
+        return urls.filter { ["jpg", "png"].contains($0.pathExtension.lowercased()) }
             .map { url in
                 let date = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate)
                     ?? .distantPast
@@ -1322,19 +1473,13 @@ private struct EditorView: View {
                         ForEach(records) { record in
                             Button { selectedRecord = record } label: {
                                 VStack(alignment: .leading, spacing: 7) {
-                                    if let thumbnail = record.thumbnail {
-                                        Image(uiImage: thumbnail)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(height: 170)
-                                            .frame(maxWidth: .infinity)
-                                            .clipped()
-                                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                                    }
+                                    ExportThumbnail(url: record.url)
                                     Text(record.date, format: .dateTime.year().month().day()
                                         .hour().minute())
                                         .font(.caption)
                                         .foregroundStyle(DarkroomStyle.muted)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -1374,6 +1519,30 @@ private struct EditorView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { selectedRecord = nil }
                 }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    ShareLink(item: record.url) { Label("分享", systemImage: "square.and.arrow.up") }
+                    Spacer()
+                    Button(role: .destructive) { confirmRemoval = true } label: {
+                        Label("删除记录", systemImage: "trash")
+                    }
+                    .confirmationDialog("删除这条导出记录？", isPresented: $confirmRemoval,
+                                        titleVisibility: .visible) {
+                        Button("删除本地记录", role: .destructive) {
+                            do {
+                                try FileManager.default.removeItem(at: record.url)
+                                records.removeAll { $0.id == record.id }
+                                selectedRecord = nil
+                            } catch {
+                                removalError = true
+                            }
+                        }
+                    } message: {
+                        Text("系统相册中的照片会保留。")
+                    }
+                }
+            }
+            .alert("无法删除本地记录", isPresented: $removalError) {
+                Button("好") { }
             }
         }
     }

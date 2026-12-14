@@ -1,0 +1,66 @@
+#include <metal_stdlib>
+using namespace metal;
+
+// Interpolate the two neighboring control colors on a circular hue scale.
+// Achromatic values stay neutral, including black-and-white film output.
+static float3 mixBands(float3 rgb, constant float4 *bands) {
+    float hi = max(rgb.r, max(rgb.g, rgb.b));
+    float lo = min(rgb.r, min(rgb.g, rgb.b));
+    float chroma = hi - lo;
+    if (chroma < 1e-5f) return rgb;
+    float l = (hi + lo) * 0.5f;
+    float s = chroma / max(1e-5f, 1.0f - abs(2.0f * l - 1.0f));
+    float h = hi == rgb.r ? (rgb.g - rgb.b) / chroma :
+              hi == rgb.g ? (rgb.b - rgb.r) / chroma + 2.0f :
+                            (rgb.r - rgb.g) / chroma + 4.0f;
+    h = (h < 0.0f ? h + 6.0f : h) * 60.0f;
+    int b = 0;
+    for (int i = 1; i < 8; ++i) if (h >= bands[i].x) b = i;
+    float4 left = bands[b], right = bands[(b + 1) % 8];
+    float weight = smoothstep(left.x, b == 7 ? 360.0f : right.x, h);
+    float3 delta = mix(left.yzw, right.yzw, weight);
+    if (all(delta == 0.0f)) return rgb;
+    float mask = smoothstep(0.0f, 0.12f, chroma);
+    h = (h + delta.x) / 360.0f;
+    s = saturate(s * (1.0f + delta.y));
+    l = delta.z > 0.0f ? mix(l, 1.0f, 0.65f * delta.z) : l * (1.0f + 0.65f * delta.z);
+    float3 wave = saturate(abs(fract(h + float3(0.0f, 2.0f/3.0f, 1.0f/3.0f)) * 6.0f - 3.0f) - 1.0f);
+    float3 adjusted = l + (wave - 0.5f) * ((1.0f - abs(2.0f * l - 1.0f)) * s);
+    return mix(rgb, adjusted, mask);
+}
+
+kernel void finishPrint(texture2d<float, access::sample> input [[texture(0)]],
+                        device uchar *output [[buffer(0)]],
+                        device const ushort *curve [[buffer(1)]],
+                        constant float4 *params [[buffer(2)]],
+                        uint2 p [[thread_position_in_grid]]) {
+    uint width = input.get_width();
+    if (p.x >= width || p.y >= input.get_height()) return;
+    constexpr sampler taps(coord::pixel, address::clamp_to_edge, filter::linear);
+    float2 xy = float2(p) + 0.5f;
+    float4 options = params[0], bounds = params[1], flags = params[2];
+    float3 rgb = input.read(p).rgb;
+    if (options.z > 0.0f) {
+        // Luma-only unsharp mask with a soft threshold to avoid boosting flat noise.
+        float radius = max(0.5f, options.w);
+        float2 dx = float2(radius, 0), dy = float2(0, radius);
+        float3 neighbors = input.sample(taps, xy - dx).rgb + input.sample(taps, xy + dx).rgb
+                         + input.sample(taps, xy - dy).rgb + input.sample(taps, xy + dy).rgb;
+        float detail = dot(rgb - neighbors * 0.25f, float3(0.22897f, 0.69174f, 0.07929f));
+        rgb = saturate(rgb + options.z * clamp(detail, -0.12f, 0.12f) * smoothstep(0.001f, 0.012f, abs(detail)));
+    }
+    if (flags.x > 0) rgb = mixBands(rgb, params + 3);
+    if (options.x != 0.0f) {
+        float r = length((xy - bounds.xy) / bounds.zw) * 0.70710678f;
+        float weight = smoothstep(0.02f + 0.6f * options.y, 0.75f + 0.35f * options.y, r);
+        rgb *= exp2(options.x * weight);
+    }
+    ushort3 result = ushort3(saturate(rgb) * 65535.0f + 0.5f);
+    if (flags.z > 0) result = ushort3(curve[result.r], curve[result.g], curve[result.b]);
+    uint index = p.y * width + p.x;
+    if (flags.y > 0) {
+        ((device ushort4 *)output)[index] = ushort4(result, 65535);
+    } else {
+        ((device uchar4 *)output)[index] = uchar4(uchar3(result >> 8), 255);
+    }
+}

@@ -795,9 +795,9 @@ public:
             pool_.erase(std::find(pool_.begin(), pool_.end(), b));
             auto queued = std::find(pending_.begin(), pending_.end(), b);
             if (queued != pending_.end()) pending_.erase(queued);
+            freed += b->bytes;
             if (b->mtl) b->mtl->release();
             delete b;
-            freed += b->bytes;
         }
         return freed;
     }

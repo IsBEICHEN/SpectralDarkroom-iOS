@@ -1,0 +1,91 @@
+import Foundation
+import Metal
+
+enum HueBand: Int, CaseIterable, Codable, Sendable {
+    case red, orange, yellow, green, aqua, blue, purple, magenta
+    var name: String { ["红", "橙", "黄", "绿", "青", "蓝", "紫", "洋红"][rawValue] }
+    var degrees: Float { [0, 30, 60, 120, 180, 235, 275, 315][rawValue] }
+}
+
+struct ColorMix: Hashable, Codable, Sendable {
+    var hue = 0.0
+    var saturation = 0.0
+    var lightness = 0.0
+}
+
+struct PrintFinish: Hashable, Codable, Sendable {
+    private var changes: [HueBand: ColorMix] = [:]
+    var vignette = 0.0
+    var midpoint = 0.5
+    var sharpness = 0.0
+    var radius = 1.0
+
+    subscript(_ band: HueBand) -> ColorMix {
+        get { changes[band] ?? ColorMix() }
+        set { changes[band] = newValue == ColorMix() ? nil : newValue }
+    }
+
+    var hasMix: Bool { !changes.isEmpty }
+    var active: Bool { hasMix || vignette != 0 || sharpness != 0 }
+    mutating func resetMix() { changes.removeAll() }
+}
+
+// The engine supplies an RGBA16 unorm texture. Finish directly on that device
+// and retain the shared result buffer until the last CGImage releases it.
+final class FinishPass {
+    private let pipeline: MTLComputePipelineState
+    private let queue: MTLCommandQueue
+
+    init(device: MTLDevice, bundle: URL) throws {
+        let source = try String(contentsOf: bundle.appendingPathComponent("Finish.metal"), encoding: .utf8)
+        let library = try device.makeLibrary(source: source, options: nil)
+        guard let kernel = library.makeFunction(name: "finishPrint"), let queue = device.makeCommandQueue() else {
+            throw RenderError.message("无法启动调色处理")
+        }
+        self.queue = queue
+        pipeline = try device.makeComputePipelineState(function: kernel)
+    }
+
+    func process(_ texture: MTLTexture, recipe: RenderRecipe, highDepth: Bool,
+                 curve: [UInt16]?, cached: Bool) throws -> RenderedFrame {
+        let w = texture.width, h = texture.height
+        let rect = recipe.framing.sourceRect(CGSize(width: w, height: h))
+        let finish = recipe.finish
+        let byteCount = w * h * (highDepth ? 8 : 4)
+        let options = SIMD4<Float>(Float(finish.vignette), Float(finish.midpoint), Float(finish.sharpness),
+                                  Float(finish.radius) * Float(max(w, h)) / 1600)
+        let area = SIMD4<Float>(Float(rect.midX), Float(rect.midY), Float(rect.width / 2), Float(rect.height / 2))
+        let flags = SIMD4<Float>(finish.hasMix ? 1 : 0, highDepth ? 1 : 0, curve == nil ? 0 : 1, 0)
+        let bands = HueBand.allCases.map { band -> SIMD4<Float> in
+            let mix = finish[band]
+            return SIMD4(band.degrees, Float(mix.hue), Float(mix.saturation), Float(mix.lightness))
+        }
+        let parameters = [options, area, flags] + bands
+        let device = pipeline.device
+        let lut = curve ?? [0]
+        guard let output = device.makeBuffer(length: byteCount, options: .storageModeShared),
+              let table = device.makeBuffer(bytes: lut, length: lut.count * 2, options: .storageModeShared),
+              let command = queue.makeCommandBuffer(),
+              let encoder = command.makeComputeCommandEncoder() else {
+            throw RenderError.message("调色内存不足，请尝试较小的照片")
+        }
+        encoder.setComputePipelineState(pipeline)
+        encoder.setTexture(texture, index: 0)
+        encoder.setBuffer(output, offset: 0, index: 0)
+        encoder.setBuffer(table, offset: 0, index: 1)
+        parameters.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 2) }
+        let width = pipeline.threadExecutionWidth
+        let height = min(8, pipeline.maxTotalThreadsPerThreadgroup / width)
+        encoder.dispatchThreadgroups(MTLSize(width: (w + width - 1) / width, height: (h + height - 1) / height, depth: 1),
+                                     threadsPerThreadgroup: MTLSize(width: width, height: height, depth: 1))
+        encoder.endEncoding()
+        command.commit()
+        command.waitUntilCompleted()
+        if let error = command.error { throw error }
+        try Task.checkCancellation()
+        let pixels = Data(bytesNoCopy: output.contents(), count: byteCount, deallocator: .custom { [output] _, _ in
+            withExtendedLifetime(output) {}
+        })
+        return RenderedFrame(pixels: pixels, width: w, height: h, negativeWasCached: cached, depth: highDepth ? 16 : 8)
+    }
+}

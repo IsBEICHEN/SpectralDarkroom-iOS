@@ -371,6 +371,9 @@ spk_status spk_output_transform(spk_engine* engine,
  * Do **not** call it after taking ownership of `texture` in a language with
  * its own reference counting -- Swift's `takeRetainedValue()` already did. */
 void spk_result_free(spk_result* result);
+/* After an export, keep the source and live negative for further editing,
+ * but discard the full tier and return unused temporary buffers. */
+void spk_discard_full_cache(spk_session* session);
 void spk_session_release(spk_session* session);
 
 /* --- cancellation ------------------------------------------------------

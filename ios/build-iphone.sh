@@ -2,33 +2,37 @@
 set -euo pipefail
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-destination=${1:-"$root/ios/out"}
-build="$root/ios/.build"
-app="$build/Payload/SpectralDarkroom.app"
-sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+platform=iphoneos
 target=arm64-apple-ios18.0
-
-mkdir -p "$build/objects" "$build/ModuleCache" "$destination"
+build="$root/ios/.build"
+if [[ "${1:-}" == "--simulator" ]]; then
+    platform=iphonesimulator
+    target=arm64-apple-ios18.0-simulator
+    build="$build/simulator"
+    shift
+fi
+destination=${1:-"$root/ios/out"}
+app="$build/Payload/SpectralDarkroom.app"
+sdk=$(xcrun --sdk "$platform" --show-sdk-path)
+mkdir -p "$build/ModuleCache"
+if [[ "$platform" == iphoneos ]]; then
+    mkdir -p "$destination"
+    destination=$(cd "$destination" && pwd)
+fi
 if [[ ! -f "$root/engine/resources/spektrafilm_constants.bin" ]]; then
     echo "Missing tracked engine/resources; finish the repository checkout first." >&2
     exit 1
 fi
 
-for source in "$root"/engine/src/core/*.cpp "$root"/engine/src/gpu/*.cpp "$root"/engine/src/pipeline/*.cpp; do
-    [[ "$source" == */vulkan_gpu.cpp ]] && continue
-    xcrun --sdk iphoneos clang++ -target "$target" -isysroot "$sdk" \
-        -std=c++20 -O2 -fPIC -I"$root/engine/include" -I"$root/engine/src" \
-        -I"$root/engine/src/core" -I"$root/engine/third_party/metal-cpp" \
-        -c "$source" -o "$build/objects/$(basename "$source" .cpp).o"
-done
-xcrun ar rcs "$build/libspektrafilm.a" "$build"/objects/*.o
+"$root/ios/Tools/build-engine.sh" "$platform" "$target" "$build"
 
 rm -rf "$build/Payload"
 mkdir -p "$app/engine/shaders" "$app/Licenses"
 cp "$root/ios/SpectralDarkroom/Info.plist" "$app/Info.plist"
+cp "$root/ios/SpectralDarkroom/Finish.metal" "$app/Finish.metal"
 mkdir -p "$app/zh-Hans.lproj"
 cp "$root/ios/SpectralDarkroom/zh-Hans.lproj/InfoPlist.strings" "$app/zh-Hans.lproj/"
-xcrun actool --compile "$app" --platform iphoneos \
+xcrun actool --compile "$app" --platform "$platform" \
     --minimum-deployment-target 18.0 --target-device iphone \
     --app-icon AppIcon \
     --output-partial-info-plist "$build/app-icon-info.plist" \
@@ -55,12 +59,12 @@ if [[ -d "$root/ios/SpectralDarkroom/StockPreviews" ]]; then
     cp -R "$root/ios/SpectralDarkroom/StockPreviews/." "$app/StockPreviews/"
 fi
 
-xcrun --sdk iphoneos swiftc -disable-sandbox -parse-as-library \
+xcrun --sdk "$platform" swiftc -O -parse-as-library \
     -target "$target" -sdk "$sdk" \
     -I"$root/engine/include" \
     -module-cache-path "$build/ModuleCache" \
     -import-objc-header "$root/ios/SpectralDarkroom/Bridge.h" \
-    "$root/ios/SpectralDarkroom/SpectralDarkroom.swift" \
+    "$root"/ios/SpectralDarkroom/*.swift \
     "$build/libspektrafilm.a" -lc++ \
     -framework Metal -framework Foundation -framework QuartzCore \
     -framework CoreText -framework CoreGraphics -framework Accelerate \
@@ -70,5 +74,13 @@ xcrun --sdk iphoneos swiftc -disable-sandbox -parse-as-library \
 # An ad-hoc signature makes the bundle inspectable. For installation, the
 # user's Apple development profile must replace this signature.
 codesign --force --sign - "$app"
-(cd "$build" && /usr/bin/zip -qry "$destination/SpectralDarkroom-unsigned.ipa" Payload)
+if [[ "$platform" == iphonesimulator ]]; then
+    echo "$app"
+    exit 0
+fi
+# Start with a fresh archive so deleted resources cannot survive a rebuild.
+archive=$(mktemp -d "$destination/.ipa.XXXXXX")
+trap 'rm -rf "$archive"' EXIT
+(cd "$build" && /usr/bin/zip -qry "$archive/app.ipa" Payload)
+mv -f "$archive/app.ipa" "$destination/SpectralDarkroom-unsigned.ipa"
 echo "$destination/SpectralDarkroom-unsigned.ipa"
