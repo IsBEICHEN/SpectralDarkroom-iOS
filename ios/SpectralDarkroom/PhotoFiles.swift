@@ -10,7 +10,12 @@ import UniformTypeIdentifiers
 final class ImportedPhoto: Sendable {
     let url: URL
 
-    private init(url: URL) { self.url = url }
+    let metadata: PhotoMetadata
+
+    private init(url: URL) {
+        self.url = url
+        metadata = PhotoMetadata.read(url)
+    }
 
     // A force quit bypasses deinit and export defers. Run once at launch,
     // before any new import, and match only files created by this app.
@@ -76,7 +81,7 @@ enum PhotoExport {
         let target = FileManager.default.temporaryDirectory
             .appendingPathComponent("SpectralDarkroom-\(UUID().uuidString).\(options.format.fileExtension)")
         defer { try? FileManager.default.removeItem(at: target) }
-        try await engine.export(url: photo.url, recipe: recipe, options: options, to: target)
+        try await engine.export(url: photo.url, recipe: recipe, options: options, to: target, metadata: photo.metadata)
         try Task.checkCancellation()
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: target, options: nil)

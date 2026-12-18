@@ -22,8 +22,8 @@ xcrun --sdk "$sdk" swiftc -O -parse-as-library -DENGINE_TESTS \
     -target "$target" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -module-cache-path "$build/ModuleCache" \
     -Iengine/include -import-objc-header ios/SpectralDarkroom/Bridge.h \
-    ios/SpectralDarkroom/{FilmEngine,RenderSettings,EditHistory,RecipeLibrary,BatchProgress,PhotoEdits,FinishPass,ColorLUT,RecipeFile,LocalMasks,DraftStore,Histogram}.swift \
-    ios/Tests/{EngineTests,LUTTests,MaskTests}.swift "$build/libspektrafilm.a" -lc++ \
+    ios/SpectralDarkroom/{FilmEngine,RenderSettings,EditHistory,RecipeLibrary,BatchProgress,PhotoEdits,PrintDesign,FinishPass,ColorLUT,RecipeFile,LocalMasks,DraftStore,Histogram}.swift \
+    ios/Tests/{EngineTests,LUTTests,MaskTests,PrintTests}.swift "$build/libspektrafilm.a" -lc++ \
     -framework Metal -framework Foundation -framework QuartzCore \
     -framework CoreText -framework CoreGraphics -framework Accelerate \
     -framework CoreImage -framework ImageIO -o "$build/engine-tests"

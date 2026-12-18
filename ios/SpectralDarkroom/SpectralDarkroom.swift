@@ -375,7 +375,8 @@ private struct EditorView: View {
                 .sheet(isPresented: $showingBatch) {
                     BatchPrintView(recipe: recipe, title: outputTitle,
                                    recipeName: library.recipes.first { luts.resolved($0.recipe) == recipe.portable }?.name,
-                                   engine: engine, options: $exportOptions)
+                                   engine: engine, options: $exportOptions,
+                                   currentImage: preview, currentMetadata: photo?.metadata ?? PhotoMetadata())
                         .task { await thumbnails.releaseResources() }
                 }
                 .sheet(isPresented: $showingCrop) {
@@ -399,7 +400,7 @@ private struct EditorView: View {
                 }) {
                     if let preview {
                         ExportSheet(options: $exportOptions, image: preview, inputSize: inputSize,
-                                    framing: recipe.framing,
+                                    framing: recipe.framing, metadata: photo?.metadata ?? PhotoMetadata(),
                                     title: outputTitle + (recipe.masks.count > 0 ? "\n局部蒙版 · \(recipe.masks.count)" : "")) {
                             pendingExport = true
                             showingExport = false

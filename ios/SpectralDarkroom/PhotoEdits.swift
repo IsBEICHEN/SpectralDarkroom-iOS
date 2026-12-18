@@ -123,33 +123,46 @@ struct ExportOptions: Hashable, Sendable {
     var format = ExportFormat.jpeg
     var quality = 95
     var longEdge = 0
+    var design = PrintDesign()
 
     func dimensions(_ size: CGSize) -> CGSize {
-        let maxDimension = max(size.width, size.height)
-        guard longEdge > 0, maxDimension > CGFloat(longEdge) else { return size }
-        let scale = CGFloat(longEdge) / maxDimension
-        return CGSize(width: max(1, (size.width * scale).rounded()),
-                      height: max(1, (size.height * scale).rounded()))
+        let limit = max(size.width, size.height)
+        let edge = longEdge > 0 ? min(limit, CGFloat(longEdge)) : limit
+        let aspect = design.aspectRatio(for: size)
+        if design.style == .none || design.ratio == .original {
+            guard edge < limit else { return size }
+            let factor = edge / limit
+            return CGSize(width: max(1, (size.width * factor).rounded()),
+                          height: max(1, (size.height * factor).rounded()))
+        }
+        return CGSize(width: max(1, (edge * min(1, aspect)).rounded()),
+                      height: max(1, (edge / max(1, aspect)).rounded()))
     }
 
-    func compose(_ image: CGImage, framing: Framing) throws -> CGImage {
+    func compose(_ image: CGImage, framing: Framing, metadata: PhotoMetadata = PhotoMetadata()) throws -> CGImage {
         guard let cropped = framing.crop(image) else { throw RenderError.message("裁剪范围无效") }
         let source = CGSize(width: cropped.width, height: cropped.height)
         let rotated = framing.rotated(source)
         let size = dimensions(rotated)
-        if framing.turns == 0 && size == source { return cropped }
+        let lines = design.lines(metadata)
+        if framing.turns == 0 && size == source && design.style == .none && lines.isEmpty { return cropped }
         guard let space = image.colorSpace,
               let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height),
                                       bitsPerComponent: image.bitsPerComponent, bytesPerRow: 0,
                                       space: space, bitmapInfo: image.bitmapInfo.rawValue) else {
             throw RenderError.message("无法创建导出画布")
         }
-        context.interpolationQuality = size == rotated ? .none : .high
-        context.translateBy(x: size.width / 2, y: size.height / 2)
+        let layout = design.layout(size, source: rotated)
+        design.drawBorder(in: context, layout: layout)
+        context.saveGState()
+        context.interpolationQuality = layout.photo.size == rotated ? .none : .high
+        context.translateBy(x: layout.photo.midX, y: layout.photo.midY)
         context.rotate(by: -.pi * Double(framing.turns) / 2)
-        let target = framing.rotated(size)
+        let target = framing.rotated(layout.photo.size)
         context.draw(cropped, in: CGRect(x: -target.width / 2, y: -target.height / 2,
                                          width: target.width, height: target.height))
+        context.restoreGState()
+        design.drawText(lines, in: context, layout: layout)
         guard let result = context.makeImage() else { throw RenderError.message("无法生成导出图像") }
         return result
     }

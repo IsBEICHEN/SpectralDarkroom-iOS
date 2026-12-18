@@ -418,6 +418,7 @@ struct EngineTests {
         }
         print("PASS thumbnail, live and full rendering for all \(catalog.films.count) films")
         try await checkOutput(url, engine: engine)
+        try await checkPrints(url, engine: engine)
         var adjusted = RenderRecipe.initial
         adjusted.finish[.orange].hue = 32
         adjusted.finish.vignette = -1

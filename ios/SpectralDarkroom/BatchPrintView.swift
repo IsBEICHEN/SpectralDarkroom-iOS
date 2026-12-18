@@ -7,6 +7,19 @@ struct BatchPrintView: View {
     let recipeName: String?
     let engine: FilmEngine
     @Binding var options: ExportOptions
+    let currentImage: CGImage?
+    let currentMetadata: PhotoMetadata
+    @State private var firstSample: PrintSample?
+    @State private var sampleError = false
+
+    private var sample: PrintSample? {
+        if !items.isEmpty { return firstSample }
+        return currentImage.map {
+            PrintSample(image: $0, framing: includeFraming ? recipe.framing : Framing(), metadata: currentMetadata,
+                        caption: "当前照片示意 · 选片后预览第一张")
+        }
+    }
+
     @State private var includeFraming = false
     @Environment(\.dismiss) private var dismiss
     @State private var items: [PhotosPickerItem] = []
@@ -36,16 +49,6 @@ struct BatchPrintView: View {
                     Text("整批使用同一配方，按选择顺序逐张保存为新照片。原片和编辑中的照片都会保留。")
                     if recipe.masks.count > 0 { Text("局部蒙版只用于当前照片，不会套用到这一批。") }
                 }
-                if !attempted {
-                    ExportControls(options: $options)
-                    if recipe.framing != Framing() {
-                        Section {
-                            Toggle("沿用当前裁剪与旋转", isOn: $includeFraming)
-                        } footer: {
-                            Text("按相同比例和位置裁剪每张照片。关闭时保留各自完整画面。")
-                        }
-                    }
-                }
                 Section {
                     if !attempted {
                         PhotosPicker(selection: $items, maxSelectionCount: 30, selectionBehavior: .ordered,
@@ -55,7 +58,24 @@ struct BatchPrintView: View {
                         }
                         .accessibilityIdentifier("batch.choose")
                         .onChange(of: items) { _, selection in
+                            firstSample = nil
+                            sampleError = false
                             progress = BatchProgress(count: selection.count)
+                        }
+                        if !items.isEmpty {
+                            if let firstSample {
+                                HStack(spacing: 14) {
+                                    PrintProof(sample: firstSample, design: options.design)
+                                        .frame(width: 98, height: 92)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("首张预览").font(.subheadline.weight(.medium))
+                                        Text(options.design.summary).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            } else if sampleError {
+                                Text("首张预览不可用。仍可设置边框与水印并开始冲印。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else { ProgressView("正在生成首张预览…") }
                         }
                     } else {
                         VStack(alignment: .leading, spacing: 13) {
@@ -90,9 +110,9 @@ struct BatchPrintView: View {
                         .disabled(stopping)
                         .accessibilityIdentifier("batch.stop")
                     } else {
-                        if !items.isEmpty && !progress.pending.isEmpty {
+                        if attempted && !progress.pending.isEmpty {
                             Button(action: start) {
-                                Label(attempted ? "继续冲印剩余 \(progress.pending.count) 张" : "开始冲印 \(items.count) 张",
+                                Label("继续冲印剩余 \(progress.pending.count) 张",
                                       systemImage: "play.fill")
                                     .foregroundStyle(.black)
                                     .frame(maxWidth: .infinity).padding(.vertical, 6)
@@ -126,6 +146,19 @@ struct BatchPrintView: View {
                         Text("建议先用一张照片确认效果，再开始批量冲印。")
                     }
                 }
+                if !attempted {
+                    DesignLink(design: $options.design, sample: sample, batch: true)
+                        .disabled(!items.isEmpty && firstSample == nil && !sampleError)
+                    ExportControls(options: $options)
+                    if recipe.framing != Framing() {
+                        Section {
+                            Toggle("沿用当前裁剪与旋转", isOn: $includeFraming)
+                                .onChange(of: includeFraming) { firstSample = nil }
+                        } footer: {
+                            Text("按相同比例和位置裁剪每张照片。关闭时保留各自完整画面。")
+                        }
+                    }
+                }
                 if !outputs.isEmpty {
                     Section("本批成片") {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
@@ -152,6 +185,20 @@ struct BatchPrintView: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                if !attempted && !items.isEmpty {
+                    Button(action: start) {
+                        Label("开始冲印 \(items.count) 张", systemImage: "play.fill")
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity).padding(.vertical, 7)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("batch.start")
+                    .disabled(progress.pending.isEmpty)
+                    .padding(.horizontal, 22).padding(.vertical, 9)
+                    .background(.regularMaterial)
+                }
+            }
             .navigationTitle("批量冲印")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -160,8 +207,31 @@ struct BatchPrintView: View {
                 }
             }
             .interactiveDismissDisabled(job != nil)
+            .task(id: SampleKey(items: items, crop: includeFraming, attempted: attempted)) {
+                firstSample = nil
+                sampleError = false
+                guard !attempted, let item = items.first else { return }
+                do {
+                    let source = try await ImportedPhoto.load(item)
+                    try Task.checkCancellation()
+                    let request = recipe.forBatch(includeFraming: includeFraming)
+                    let proof = FilmEngine(maxEdge: 1152, previewLongEdge: 1024)
+                    let image = try await proof.render(url: source.url, recipe: request).image()
+                    try Task.checkCancellation()
+                    firstSample = PrintSample(image: image, framing: request.framing, metadata: source.metadata,
+                                              caption: "第 1 张 · 批量预览")
+                } catch {
+                    if !Task.isCancelled { sampleError = true }
+                }
+            }
         }
         .tint(DarkroomStyle.accent)
+    }
+
+    private struct SampleKey: Equatable {
+        let items: [PhotosPickerItem]
+        let crop: Bool
+        let attempted: Bool
     }
 
     private func start() {

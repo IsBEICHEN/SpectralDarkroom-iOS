@@ -1,6 +1,6 @@
 # Spectral Darkroom for iPhone
 
-**0.9.0 · Build 15** · [Project overview](../README.md) · [Changes](../CHANGELOG.md) · [Roadmap](../docs/ROADMAP.md)
+**0.10.0 · Build 16** · [Project overview](../README.md) · [Changes](../CHANGELOG.md) · [Roadmap](../docs/ROADMAP.md)
 
 ## Architecture and resources
 
@@ -46,7 +46,7 @@ icon asset catalog with `actool`.
 ## Building the iPhone package
 
 Run the following commands from the repository root on an Apple silicon Mac
-with Xcode, the iOS SDK and Python 3. Build 15 was tested with Xcode 27.3.
+with Xcode, the iOS SDK and Python 3. Build 16 was tested with Xcode 27.3.
 The shell script invokes the compiler, asset catalog and packaging tools directly.
 
 ```sh
@@ -75,6 +75,27 @@ timestamp and may have different Mach-O UUIDs and signatures.
 The app and engine use GPL-3.0-or-later, the profiles and print LUTs use
 CC BY-SA 4.0, and metal-cpp uses Apache-2.0. Keep the [notices](SpectralDarkroom/NOTICE.md)
 when redistributing source or binaries.
+
+## Frames and watermarks in 0.10.0
+
+Open 边框与水印 from either export sheet. `PrintDesign` is part of the in-memory
+`ExportOptions`. Neither recipes nor draft manifests store the design or caption.
+The designer edits a temporary copy. Done applies the copy and Cancel discards it.
+All decoration is off at launch.
+
+`ExportOptions.compose` uses one Core Graphics context at the source bit depth
+for rotation, scaling, paper, perforations and Core Text. An optional paper aspect
+ratio changes the canvas shape. The long edge includes the frame and never exceeds
+the cropped source's long edge or the user's limit. The whole crop fits inside the
+frame. Captions and camera details use separate lines and shrink to fit the available
+space. Without decoration the original crop-only fast path remains available.
+
+The preview uses the same layout at up to 1280 pixels. After batch selection
+a separate renderer previews the first item with the batch crop policy and no
+local masks. Each import reads only the camera model, original capture date,
+focal length, f-number, exposure time and ISO for the watermark. A missing
+value leaves no placeholder. ImageIO encodes the rendered pixels with their
+Display P3 profile without copying the source metadata dictionary.
 
 ## Local adjustments in 0.9.0
 
@@ -206,6 +227,9 @@ already booted arm64 iPhone simulator. Substitute the simulator UDID for
 ```
 
 Both tests use the app's Swift rendering code and its bundled catalog.
+The print tests cover 160 layout combinations, Chinese captions at five positions,
+safe margins, metadata selection and missing values, per-photo batch isolation,
+and round trips through the JPEG and 16-bit PNG encoders.
 The mask tests check seven crop ratios, four rotations, zoom, incremental paint
 and erase, local adjustment values, inversion, draft recovery, undo and redo,
 recipe and batch isolation, and actual output pixel placement after cropping

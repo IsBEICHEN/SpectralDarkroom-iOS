@@ -42,6 +42,8 @@ struct ExportSheet: View {
     let image: CGImage
     let inputSize: CGSize
     let framing: Framing
+    let metadata: PhotoMetadata
+    private var sample: PrintSample { PrintSample(image: image, framing: framing, metadata: metadata) }
     let title: String
     let save: () -> Void
     private var size: CGSize {
@@ -54,8 +56,8 @@ struct ExportSheet: View {
             List {
                 Section {
                     HStack(spacing: 16) {
-                        Image(uiImage: framing.display(image))
-                            .resizable().scaledToFit().frame(width: 90, height: 86)
+                        PrintProof(sample: sample, design: options.design)
+                            .frame(width: 104, height: 104)
                         VStack(alignment: .leading, spacing: 6) {
                             Text(title).font(.subheadline.weight(.medium))
                             Text("\(Int(size.width)) × \(Int(size.height)) px")
@@ -67,18 +69,22 @@ struct ExportSheet: View {
                         }
                     }
                 }
+                DesignLink(design: $options.design, sample: sample)
                 ExportControls(options: $options)
-                Section {
-                    Button(action: save) {
-                        Label("保存到相册", systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity).padding(.vertical, 5)
-                            .foregroundStyle(.black)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("export.save")
-                } footer: {
-                    Text("新照片将保留在相册和导出记录中。输入长边上限为 4096 像素，裁剪后不会放大。")
+                Text("成片会存入相册与导出记录。长边上限为 4096 像素，边框计入画布尺寸。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button(action: save) {
+                    Label("保存到相册", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity).padding(.vertical, 7)
+                        .foregroundStyle(.black)
                 }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("export.save")
+                .padding(.horizontal, 22).padding(.vertical, 9)
+                .background(.regularMaterial)
             }
             .navigationTitle("导出照片")
             .navigationBarTitleDisplayMode(.inline)

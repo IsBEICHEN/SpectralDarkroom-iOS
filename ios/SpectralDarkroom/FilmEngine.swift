@@ -210,10 +210,12 @@ actor FilmEngine {
         return (edited, original, inputSize)
     }
 
-    func export(url: URL, recipe: RenderRecipe, options: ExportOptions, to target: URL) throws {
+    func export(url: URL, recipe: RenderRecipe, options: ExportOptions, to target: URL,
+                metadata: PhotoMetadata? = nil) throws {
         let frame = try render(url: url, recipe: recipe, tier: .full, highDepth: options.format == .png)
         try Task.checkCancellation()
-        let picture = try options.compose(frame.image(), framing: recipe.framing)
+        let metadata = options.design.needsMetadata ? (metadata ?? PhotoMetadata.read(url)) : PhotoMetadata()
+        let picture = try options.compose(frame.image(), framing: recipe.framing, metadata: metadata)
         guard let destination = CGImageDestinationCreateWithURL(
             target as CFURL, options.format.type.identifier as CFString, 1, nil
         ) else { throw RenderError.message("无法创建 \(options.format.rawValue) 文件") }
