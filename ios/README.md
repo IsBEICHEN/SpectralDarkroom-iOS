@@ -1,6 +1,6 @@
 # Spectral Darkroom for iPhone
 
-**0.8.0 · Build 14** · [Project overview](../README.md) · [Changes](../CHANGELOG.md) · [Roadmap](../docs/ROADMAP.md)
+**0.9.0 · Build 15** · [Project overview](../README.md) · [Changes](../CHANGELOG.md) · [Roadmap](../docs/ROADMAP.md)
 
 ## Architecture and resources
 
@@ -46,7 +46,7 @@ icon asset catalog with `actool`.
 ## Building the iPhone package
 
 Run the following commands from the repository root on an Apple silicon Mac
-with Xcode, the iOS SDK and Python 3. Build 14 was tested with Xcode 27.3.
+with Xcode, the iOS SDK and Python 3. Build 15 was tested with Xcode 27.3.
 The shell script invokes the compiler, asset catalog and packaging tools directly.
 
 ```sh
@@ -76,6 +76,27 @@ The app and engine use GPL-3.0-or-later, the profiles and print LUTs use
 CC BY-SA 4.0, and metal-cpp uses Apache-2.0. Keep the [notices](SpectralDarkroom/NOTICE.md)
 when redistributing source or binaries.
 
+## Local adjustments in 0.9.0
+
+Open 局部 beside the crop control. The editor combines one linear gradient,
+one radial gradient and a brush layer with any number of paint and erase
+strokes. Each layer controls exposure, warmth, saturation, feather, inversion
+and visibility. Drag with one finger to edit. Pan or zoom with two fingers
+and double-tap with two fingers to reset the view.
+
+`MaskSpace` stores points in normalized coordinates of the orientation-corrected
+source. It maps each gesture through the current crop and quarter turns.
+The overlay stays in the editor. The Metal finish pass evaluates both gradients
+and a brush coverage plane after the curve and LUT, applying local adjustments
+in linear Display P3 before 8-bit or 16-bit output. `BrushRaster` draws segments
+in order and reuses earlier coverage when extending the same stroke history at
+the same size and feather setting.
+
+The draft manifest accepts an optional mask collection so older drafts still
+load. Undo and redo keep the full edit. Applying a recipe preserves the current
+photo's masks. Saved recipes, shared JSON, new photos and batch jobs omit masks,
+including batches that copy the current crop.
+
 ## 3D LUTs and shared recipes in 0.8.0
 
 The app reads UTF-8 `.cube` files up to 16 MiB with a single `LUT_3D_SIZE`
@@ -94,7 +115,7 @@ The [example document](../examples/Amber.json) uses format
 `org.spectraldarkroom.recipe` and version 1. The app validates the stock
 combination, parameter ranges and LUT reference before offering to save a new
 recipe. A missing table can be relinked by importing [the matching cube](../examples/Amber-Dusk.cube).
-Shared JSON excludes images, local paths, LUT payloads, crop, undo and export settings.
+Shared JSON excludes images, local paths, LUT payloads, crop, local masks, undo and export settings.
 Older local recipes decode without a LUT.
 
 ## Selective color and local drafts in 0.7.0
@@ -108,7 +129,7 @@ adjustments. The histogram counts cropped preview pixels in 256 RGB or luma
 bins, with square-root scaling to keep small peaks visible.
 
 Autosave defaults to on. Application Support/EditorDraft holds one imported
-image and an atomic JSON manifest with its recipe and framing. Only a successful
+image and an atomic JSON manifest with its recipe, framing and optional local masks. Only a successful
 replacement retires the previous image. The folder is marked for exclusion
 from backup. Undo history, export settings and batch queues stay out of the
 manifest. The draft menu allows immediate saving or disabling and deleting
@@ -185,6 +206,10 @@ already booted arm64 iPhone simulator. Substitute the simulator UDID for
 ```
 
 Both tests use the app's Swift rendering code and its bundled catalog.
+The mask tests check seven crop ratios, four rotations, zoom, incremental paint
+and erase, local adjustment values, inversion, draft recovery, undo and redo,
+recipe and batch isolation, and actual output pixel placement after cropping
+and rotation. A real photo exercises negative reuse and full-resolution export.
 The LUT tests cover parser errors, canonical IDs, channel ordering, trilinear
 interpolation, intensity, domain clipping, table deletion and relinking,
 file version checks and export depth. Pixel-exact identity tests switch off

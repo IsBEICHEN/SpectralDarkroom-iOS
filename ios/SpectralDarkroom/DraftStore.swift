@@ -13,6 +13,7 @@ actor DraftStore {
         let file: String
         let recipe: RenderRecipe
         let framing: Framing
+        let masks: LocalMasks?
     }
 
     private let folder: URL
@@ -29,7 +30,7 @@ actor DraftStore {
         let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
         let frame = manifest.framing
         let file = folder.appendingPathComponent(manifest.file)
-        guard manifest.version == 1, file.lastPathComponent == manifest.file,
+        guard manifest.version == 1, manifest.masks?.valid != false, file.lastPathComponent == manifest.file,
               UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil,
               fm.isReadableFile(atPath: file.path), (0...3).contains(frame.turns),
               (1...5).contains(frame.zoom), (0...1).contains(frame.centerX), (0...1).contains(frame.centerY) else {
@@ -37,6 +38,7 @@ actor DraftStore {
         }
         var recipe = manifest.recipe
         recipe.framing = frame
+        recipe.masks = manifest.masks ?? LocalMasks()
         active = (file, manifest.file)
         removeOldFiles(except: manifest.file)
         return Snapshot(source: file, recipe: recipe)
@@ -59,7 +61,8 @@ actor DraftStore {
             try fm.copyItem(at: source, to: folder.appendingPathComponent(name))
         }
         do {
-            let manifest = Manifest(version: 1, file: name, recipe: recipe.unframed, framing: recipe.framing)
+            let manifest = Manifest(version: 1, file: name, recipe: recipe.portable, framing: recipe.framing,
+                                    masks: recipe.masks.count == 0 ? nil : recipe.masks)
             let data = try JSONEncoder().encode(manifest)
             try Task.checkCancellation()
             try data.write(to: manifestURL, options: .atomic)

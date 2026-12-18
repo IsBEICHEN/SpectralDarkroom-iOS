@@ -42,11 +42,47 @@ static float3 applyCube(float3 rgb, device const float4 *table, uint n) {
     return mix(a, b, t.z);
 }
 
+// Each local layer uses three float4s: handles in source pixels, the three
+// corrections plus an enable flag, and feather/inversion. Mix in linear P3.
+static float selectionWeight(float2 xy, constant float4 *layer, uint kind, float paint) {
+    float feather = max(0.00001f, layer[2].x);
+    float2 delta = layer[0].zw - layer[0].xy;
+    float2 p = xy - layer[0].xy;
+    float weight = paint;
+    if (kind == 0) {
+        float t = dot(p, delta) / max(0.00001f, dot(delta, delta));
+        weight = 1.0f - smoothstep(0.5f - 0.5f * feather, 0.5f + 0.5f * feather, t);
+    } else if (kind == 1) {
+        float r = length(p) / max(0.00001f, length(delta));
+        weight = 1.0f - smoothstep(1.0f - feather, 1.0f, r);
+    }
+    return layer[2].y > 0 ? 1.0f - weight : weight;
+}
+
+static float3 localPrint(float3 rgb, float2 xy, constant float4 *layers, float paint) {
+    float3 values = float3(0);
+    for (uint kind = 0; kind < 3; ++kind) {
+        constant float4 *layer = layers + kind * 3;
+        if (layer[1].w > 0) {
+            values += layer[1].xyz * selectionWeight(xy, layer, kind, paint);
+        }
+    }
+    if (all(values == 0.0f)) return rgb;
+    float3 linear = select(pow((rgb + 0.055f) / 1.055f, float3(2.4f)),
+                           rgb / 12.92f, rgb <= 0.04045f);
+    linear *= exp2(values.x + float3(0.54f, 0.0f, -0.69f) * values.y);
+    float luma = dot(linear, float3(0.22897f, 0.69174f, 0.07929f));
+    linear = saturate(luma + (linear - luma) * max(0.0f, 1.0f + values.z));
+    return select(1.055f * pow(linear, float3(1.0f / 2.4f)) - 0.055f,
+                  linear * 12.92f, linear <= 0.0031308f);
+}
+
 kernel void finishPrint(texture2d<float, access::sample> input [[texture(0)]],
                         device uchar *output [[buffer(0)]],
                         device const ushort *curve [[buffer(1)]],
                         constant float4 *params [[buffer(2)]],
                         device const float4 *cube [[buffer(3)]],
+                        device const uchar *brush [[buffer(4)]],
                         uint2 p [[thread_position_in_grid]]) {
     uint width = input.get_width();
     if (p.x >= width || p.y >= input.get_height()) return;
@@ -77,6 +113,11 @@ kernel void finishPrint(texture2d<float, access::sample> input [[texture(0)]],
         result = ushort3(saturate(mix(before, after, flags.w)) * 65535.0f + 0.5f);
     }
     uint index = p.y * width + p.x;
+    if (params[11].y > 0.0f) {
+        float paint = params[11].z > 0 ? float(brush[index]) / 255.0f : 0.0f;
+        float3 adjusted = localPrint(float3(result) / 65535.0f, xy, params + 12, paint);
+        result = ushort3(saturate(adjusted) * 65535.0f + 0.5f);
+    }
     if (flags.y > 0) {
         ((device ushort4 *)output)[index] = ushort4(result, 65535);
     } else {

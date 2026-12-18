@@ -148,7 +148,7 @@ actor FilmEngine {
         // Only the display and JPEG paths quantize to eight bits.
         let lut: [UInt16]? = recipe.curve == ToneCurve() ? nil :
             recipe.curve.samples(count: 65536).map { UInt16(($0 * 65535).rounded()) }
-        if recipe.finish.active || recipe.lut?.active == true {
+        if recipe.finish.active || recipe.lut?.active == true || recipe.masks.active {
             guard let handle = result.texture,
                   let texture = Unmanaged<AnyObject>.fromOpaque(handle).takeUnretainedValue() as? MTLTexture else {
                 throw RenderError.message("无法读取调色纹理")

@@ -242,6 +242,7 @@ private struct EditorView: View {
     @State private var activePanel: EditPanel = .film
     @State private var showingAdjustments = false
     @State private var showingColor = false
+    @State private var showingMasks = false
     @State private var showingCrop = false
     @State private var showingExport = false
     @State private var pendingExport = false
@@ -362,9 +363,10 @@ private struct EditorView: View {
                     importPhoto(item)
                 }
                 .sheet(isPresented: $showingRecipes) {
-                    RecipeShelf(library: library, luts: luts, current: recipe.unframed, catalog: catalog) { saved in
+                    RecipeShelf(library: library, luts: luts, current: recipe.portable, catalog: catalog) { saved in
                         var next = luts.resolved(saved)
                         next.framing = recipe.framing
+                        next.masks = recipe.masks
                         recipe = next
                         markUsed(saved.film, isFilm: true)
                         if !saved.scanFilm { markUsed(saved.paper, isFilm: false) }
@@ -372,13 +374,21 @@ private struct EditorView: View {
                 }
                 .sheet(isPresented: $showingBatch) {
                     BatchPrintView(recipe: recipe, title: outputTitle,
-                                   recipeName: library.recipes.first { luts.resolved($0.recipe) == recipe.unframed }?.name,
+                                   recipeName: library.recipes.first { luts.resolved($0.recipe) == recipe.portable }?.name,
                                    engine: engine, options: $exportOptions)
                         .task { await thumbnails.releaseResources() }
                 }
                 .sheet(isPresented: $showingCrop) {
                     if let preview {
                         CropEditor(image: preview, draft: recipe.framing) { recipe.framing = $0 }
+                    }
+                }
+                .sheet(isPresented: $showingMasks, onDismiss: finishSlider) {
+                    if let preview {
+                        MaskEditor(image: preview, framing: recipe.framing, masks: $recipe.masks,
+                                   busy: previewTask != nil, editing: { active in
+                            if active { isSliding = true } else { finishSlider() }
+                        }) { editActions }
                     }
                 }
                 .sheet(isPresented: $showingColor, onDismiss: finishSlider) {
@@ -390,7 +400,7 @@ private struct EditorView: View {
                     if let preview {
                         ExportSheet(options: $exportOptions, image: preview, inputSize: inputSize,
                                     framing: recipe.framing,
-                                    title: outputTitle) {
+                                    title: outputTitle + (recipe.masks.count > 0 ? "\n局部蒙版 · \(recipe.masks.count)" : "")) {
                             pendingExport = true
                             showingExport = false
                         }
@@ -576,8 +586,14 @@ private struct EditorView: View {
                     .font(.system(size: 16, weight: .semibold, design: .serif))
                     .foregroundStyle(.white)
                 Spacer()
-                HStack(spacing: 15) {
+                HStack(spacing: 12) {
                     if photo != nil {
+                        Button { showingMasks = true } label: {
+                            Label(recipe.masks.count == 0 ? "局部" : "局部 \(recipe.masks.count)",
+                                  systemImage: "circle.dashed")
+                        }
+                        .disabled(isWorking)
+                        .accessibilityIdentifier("editor.masks")
                         Button { showingCrop = true } label: { Label("裁剪", systemImage: "crop") }
                             .disabled(isWorking)
                             .accessibilityIdentifier("editor.crop")
@@ -848,7 +864,7 @@ private struct EditorView: View {
                                 candidate: recipe.selecting(stock, isFilm: isFilm),
                                 thumbnails: thumbnails,
                                 paused: isWorking || isSliding || showingBatch || showingRecipes || showingHistory
-                                    || showingCrop || showingColor || showingExport,
+                                    || showingCrop || showingColor || showingMasks || showingExport,
                                 favorite: library.favorites.contains(stock.id),
                                 toggleFavorite: { toggleFavorite(stock) }
                             ) {
@@ -1396,7 +1412,7 @@ private struct EditorView: View {
             }
             do {
                 let next = try await ImportedPhoto.load(item)
-                try await open(next, with: recipe.unframed)
+                try await open(next, with: recipe.portable)
                 saveDraft(recipe)
             } catch {
                 // Keep the previous photo editable if the new file fails.

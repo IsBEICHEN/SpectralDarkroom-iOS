@@ -12,7 +12,7 @@ struct RecipeFile: Codable, Sendable {
         format = "org.spectraldarkroom.recipe"
         version = 1
         self.name = name
-        self.recipe = recipe.unframed
+        self.recipe = recipe.portable
     }
 
     func encoded() throws -> Data {

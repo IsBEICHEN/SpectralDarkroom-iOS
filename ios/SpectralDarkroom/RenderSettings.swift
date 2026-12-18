@@ -129,6 +129,7 @@ struct RenderRecipe: Sendable, Hashable, Codable {
     var finish = PrintFinish()
     var lut: LUTSelection?
     var framing = Framing()
+    var masks = LocalMasks()
 
     var unframed: Self {
         var copy = self

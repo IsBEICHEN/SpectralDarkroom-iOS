@@ -38,6 +38,23 @@ final class FinishPass {
 
     private let store: LUTStore
     private var cube: (id: String, size: Int, buffer: MTLBuffer)?
+    private var brushCache: (key: BrushRaster, bytes: [UInt8])?
+    private var brushTexture: MTLBuffer?
+
+    private func brushBuffer(_ mask: LocalMask?, width: Int, height: Int, preview: Bool) throws -> MTLBuffer? {
+        guard let mask, mask.active, !mask.strokes.isEmpty else { return nil }
+        let key = BrushRaster(strokes: mask.strokes, feather: mask.feather, width: width, height: height)
+        if brushCache?.key == key { return brushTexture }
+        let bytes = try key.make(reusing: brushCache)
+        guard let buffer = pipeline.device.makeBuffer(bytes: bytes, length: bytes.count, options: .storageModeShared) else {
+            throw RenderError.message("内存不足，无法绘制画笔蒙版")
+        }
+        if preview {
+            brushCache = (key, bytes)
+            brushTexture = buffer
+        }
+        return buffer
+    }
 
     init(device: MTLDevice, bundle: URL, store: LUTStore = LUTStore()) throws {
         self.store = store
@@ -82,7 +99,9 @@ final class FinishPass {
             let mix = finish[band]
             return SIMD4(band.degrees, Float(mix.hue), Float(mix.saturation), Float(mix.lightness))
         }
-        let parameters = [options, area, flags] + bands + [SIMD4<Float>(Float(cube?.size ?? 0), 0, 0, 0)]
+        let brush = try brushBuffer(recipe.masks[.brush], width: w, height: h, preview: max(w, h) <= 1600)
+        let extra = SIMD4<Float>(Float(cube?.size ?? 0), recipe.masks.active ? 1 : 0, brush == nil ? 0 : 1, 0)
+        let parameters = [options, area, flags] + bands + [extra] + recipe.masks.parameters(size: CGSize(width: w, height: h))
         let device = pipeline.device
         let lut = curve ?? [0]
         guard let output = device.makeBuffer(length: byteCount, options: .storageModeShared),
@@ -100,6 +119,12 @@ final class FinishPass {
         } else {
             var unused = SIMD4<Float>.zero
             encoder.setBytes(&unused, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+        }
+        if let brush {
+            encoder.setBuffer(brush, offset: 0, index: 4)
+        } else {
+            var unused: UInt32 = 0
+            encoder.setBytes(&unused, length: 4, index: 4)
         }
         parameters.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 2) }
         let width = pipeline.threadExecutionWidth

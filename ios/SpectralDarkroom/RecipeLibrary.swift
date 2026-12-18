@@ -131,7 +131,7 @@ final class RecipeLibrary {
     func save(_ recipe: RenderRecipe, name: String) throws {
         if let error = nameError(name) { throw RenderError.message(error) }
         let saved = SavedRecipe(id: UUID(), name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                                recipe: recipe.unframed)
+                                recipe: recipe.portable)
         try update { $0.recipes.insert(saved, at: 0) }
     }
 

@@ -69,7 +69,7 @@ struct RecipeShelf: View {
                         Text("本机缺少该 LUT。导入后可先使用其他参数，再到「调色与效果 → LUT」导入原 .cube 文件。")
                             .foregroundStyle(.orange)
                     } else {
-                        Text(incoming == nil ? "只保存调色参数和 LUT 引用，不含照片、构图和 LUT 文件。" : "导入会新增一份本机配方，点按列表中的配方即可套用。")
+                        Text(incoming == nil ? "只保存调色参数和 LUT 引用，不含照片、构图、局部蒙版和 LUT 文件。" : "导入会新增一份本机配方，点按列表中的配方即可套用。")
                     }
                 }
                 if incoming == nil {

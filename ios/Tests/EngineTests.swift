@@ -305,6 +305,7 @@ struct EngineTests {
         let url = references.appendingPathComponent("landscape.jpg")
         try await checkDraft(url)
         try await checkFinish(bundle)
+        try await checkMasks(bundle, source: url)
         let catalog = try JSONDecoder().decode(StockCatalog.self, from: Data(contentsOf:
             bundle.appendingPathComponent("stock-catalog.json")))
         try await checkLUTs(bundle, catalog: catalog, source: url)

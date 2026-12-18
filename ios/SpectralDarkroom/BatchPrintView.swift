@@ -34,6 +34,7 @@ struct BatchPrintView: View {
                     .padding(.vertical, 6)
                 } footer: {
                     Text("整批使用同一配方，按选择顺序逐张保存为新照片。原片和编辑中的照片都会保留。")
+                    if recipe.masks.count > 0 { Text("局部蒙版只用于当前照片，不会套用到这一批。") }
                 }
                 if !attempted {
                     ExportControls(options: $options)
@@ -165,7 +166,7 @@ struct BatchPrintView: View {
 
     private func start() {
         guard job == nil, !items.isEmpty else { return }
-        let selection = items, request = includeFraming ? recipe : recipe.unframed
+        let selection = items, request = recipe.forBatch(includeFraming: includeFraming)
         let output = options
         let pending = progress.pending
         attempted = true
