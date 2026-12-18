@@ -127,6 +127,7 @@ struct RenderRecipe: Sendable, Hashable, Codable {
     var balance = WhiteBalance()
     var curve = ToneCurve()
     var finish = PrintFinish()
+    var lut: LUTSelection?
     var framing = Framing()
 
     var unframed: Self {
@@ -137,7 +138,7 @@ struct RenderRecipe: Sendable, Hashable, Codable {
 
     // Saved recipes are portable between photos. Keep composition local
     // to the current edit and accept libraries written by version 0.5.
-    enum CodingKeys: String, CodingKey { case film, paper, scanFilm, settings, balance, curve, finish }
+    enum CodingKeys: String, CodingKey { case film, paper, scanFilm, settings, balance, curve, finish, lut }
 
     var usesGrades: Bool { !scanFilm && paper == "ilford_multigrade_iv_rc" }
 
@@ -173,6 +174,7 @@ extension RenderRecipe {
         scanFilm = try fields.decode(Bool.self, forKey: .scanFilm)
         settings = try fields.decode(RenderSettings.self, forKey: .settings)
         balance = try fields.decodeIfPresent(WhiteBalance.self, forKey: .balance) ?? WhiteBalance()
+        lut = try fields.decodeIfPresent(LUTSelection.self, forKey: .lut)
         finish = try fields.decodeIfPresent(PrintFinish.self, forKey: .finish) ?? PrintFinish()
         curve = try fields.decodeIfPresent(ToneCurve.self, forKey: .curve) ?? ToneCurve()
     }

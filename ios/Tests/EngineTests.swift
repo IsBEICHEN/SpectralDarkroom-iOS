@@ -60,6 +60,7 @@ struct EngineTests {
         try require(again.recipes == library.recipes && again.recipes.first?.name == "夜景 A" &&
                     again.recipes.first?.recipe == edit && again.favorites == [edit.film],
                     "recipe data did not survive reload")
+        try require(again.availableName("夜景 A") == "夜景 A (2)", "import would replace existing recipe")
         let item = again.recipes[0]
         try again.rename(item, to: "街景")
         try require(again.recipes[0].id == item.id && again.recipes[0].name == "街景",
@@ -306,6 +307,7 @@ struct EngineTests {
         try await checkFinish(bundle)
         let catalog = try JSONDecoder().decode(StockCatalog.self, from: Data(contentsOf:
             bundle.appendingPathComponent("stock-catalog.json")))
+        try await checkLUTs(bundle, catalog: catalog, source: url)
         let grades = try JSONDecoder().decode(PaperGrades.self, from: Data(contentsOf:
             bundle.appendingPathComponent("paper_grades.json")))
         let engine = FilmEngine(bundle: bundle, previewLongEdge: 800)

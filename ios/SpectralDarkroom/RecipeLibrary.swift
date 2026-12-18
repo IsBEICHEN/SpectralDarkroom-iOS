@@ -118,6 +118,16 @@ final class RecipeLibrary {
         return nil
     }
 
+    func availableName(_ name: String) -> String {
+        if nameError(name) == nil { return name }
+        for n in 2...(recipes.count + 2) {
+            let suffix = " (\(n))"
+            let candidate = String(name.prefix(40 - suffix.count)) + suffix
+            if nameError(candidate) == nil { return candidate }
+        }
+        return ""
+    }
+
     func save(_ recipe: RenderRecipe, name: String) throws {
         if let error = nameError(name) { throw RenderError.message(error) }
         let saved = SavedRecipe(id: UUID(), name: name.trimmingCharacters(in: .whitespacesAndNewlines),

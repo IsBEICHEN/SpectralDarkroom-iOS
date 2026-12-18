@@ -36,7 +36,11 @@ final class FinishPass {
     private let pipeline: MTLComputePipelineState
     private let queue: MTLCommandQueue
 
-    init(device: MTLDevice, bundle: URL) throws {
+    private let store: LUTStore
+    private var cube: (id: String, size: Int, buffer: MTLBuffer)?
+
+    init(device: MTLDevice, bundle: URL, store: LUTStore = LUTStore()) throws {
+        self.store = store
         let source = try String(contentsOf: bundle.appendingPathComponent("Finish.metal"), encoding: .utf8)
         let library = try device.makeLibrary(source: source, options: nil)
         guard let kernel = library.makeFunction(name: "finishPrint"), let queue = device.makeCommandQueue() else {
@@ -44,6 +48,23 @@ final class FinishPass {
         }
         self.queue = queue
         pipeline = try device.makeComputePipelineState(function: kernel)
+    }
+
+    // A table is shared by all preview sizes and intensity changes in this engine.
+    private func prepareCube(_ selection: LUTSelection?) throws -> Float {
+        guard let selection, selection.active, store.contains(selection.id) else {
+            if selection?.id != cube?.id || selection?.active == true { cube = nil }
+            return 0
+        }
+        if cube?.id != selection.id {
+            let loaded = try store.load(selection.id)
+            let buffer = loaded.data.withUnsafeBytes { bytes in
+                pipeline.device.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared)
+            }
+            guard let buffer else { throw RenderError.message("内存不足，无法加载 LUT") }
+            cube = (selection.id, loaded.size, buffer)
+        }
+        return Float(selection.intensity)
     }
 
     func process(_ texture: MTLTexture, recipe: RenderRecipe, highDepth: Bool,
@@ -55,12 +76,13 @@ final class FinishPass {
         let options = SIMD4<Float>(Float(finish.vignette), Float(finish.midpoint), Float(finish.sharpness),
                                   Float(finish.radius) * Float(max(w, h)) / 1600)
         let area = SIMD4<Float>(Float(rect.midX), Float(rect.midY), Float(rect.width / 2), Float(rect.height / 2))
-        let flags = SIMD4<Float>(finish.hasMix ? 1 : 0, highDepth ? 1 : 0, curve == nil ? 0 : 1, 0)
+        let intensity = try prepareCube(recipe.lut)
+        let flags = SIMD4<Float>(finish.hasMix ? 1 : 0, highDepth ? 1 : 0, curve == nil ? 0 : 1, intensity)
         let bands = HueBand.allCases.map { band -> SIMD4<Float> in
             let mix = finish[band]
             return SIMD4(band.degrees, Float(mix.hue), Float(mix.saturation), Float(mix.lightness))
         }
-        let parameters = [options, area, flags] + bands
+        let parameters = [options, area, flags] + bands + [SIMD4<Float>(Float(cube?.size ?? 0), 0, 0, 0)]
         let device = pipeline.device
         let lut = curve ?? [0]
         guard let output = device.makeBuffer(length: byteCount, options: .storageModeShared),
@@ -73,6 +95,12 @@ final class FinishPass {
         encoder.setTexture(texture, index: 0)
         encoder.setBuffer(output, offset: 0, index: 0)
         encoder.setBuffer(table, offset: 0, index: 1)
+        if let cube {
+            encoder.setBuffer(cube.buffer, offset: 0, index: 3)
+        } else {
+            var unused = SIMD4<Float>.zero
+            encoder.setBytes(&unused, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+        }
         parameters.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 2) }
         let width = pipeline.threadExecutionWidth
         let height = min(8, pipeline.maxTotalThreadsPerThreadgroup / width)

@@ -4,13 +4,24 @@
 
 把一张照片放进不同的胶片和相纸组合里，直接对比冲印效果。喜欢的颜色可以存成配方，再用到一组照片上。
 
-**0.7.0 · 构建 13**　适用于 iOS 18 及以上的 arm64 iPhone。基于 SpektraLab 的非官方实验性移植，采用 SwiftUI 和 C++/Metal，在设备上处理照片。
+**当前源码 0.8.0 · 构建 14**　适用于 iOS 18 及以上的 arm64 iPhone。基于 SpektraLab 的非官方实验性移植，采用 SwiftUI 和 C++/Metal，在设备上处理照片。
 
-[下载 0.7.0 IPA（约 12 MB）](https://github.com/IsBEICHEN/SpectralDarkroom-iOS/releases/download/v0.7.0/SpectralDarkroom-0.7.0-unsigned.ipa) · [发布说明](https://github.com/IsBEICHEN/SpectralDarkroom-iOS/releases/tag/v0.7.0) · [更新记录](CHANGELOG.md) · [后续计划](docs/ROADMAP.md) · [开发文档](ios/README.md)
+[已发布的 0.7.0 IPA（约 12 MB）](https://github.com/IsBEICHEN/SpectralDarkroom-iOS/releases/download/v0.7.0/SpectralDarkroom-0.7.0-unsigned.ipa) · [发布说明](https://github.com/IsBEICHEN/SpectralDarkroom-iOS/releases/tag/v0.7.0) · [更新记录](CHANGELOG.md) · [后续计划](docs/ROADMAP.md) · [开发文档](ios/README.md)
 
 > **安装前需要重新签名。** 下载包仅带本地 ad-hoc 签名，无法直接安装到 iPhone。请使用自己的 Apple 开发团队和匹配的描述文件重新签名。已完成 macOS 和 iOS 模拟器回归测试，真机安装、长时间渲染和内存占用仍待验证。
 
-![0.7.0 的直方图、HSL 分色、暗角与锐化、草稿恢复](docs/screenshots/08-hsl-effects-draft.jpg)
+![0.8.0 的 LUT 预览、配方分享和导入确认](docs/screenshots/09-lut-recipes.jpg)
+
+## 0.8.0 · 试用 LUT 与配方分享
+
+1. 将 [Amber Dusk 调色表](examples/Amber-Dusk.cube) 和 [Amber 配方](examples/Amber.json) 保存到 iPhone 的「文件」。
+2. 导入一张照片，在「微调 → 调色与效果 → LUT」点「导入 .cube」。拖动滑块调整强度，关闭开关可暂时停用效果。点「移除」只取消当前照片的关联，垃圾桶会删除应用内的调色表。
+3. 打开「配方 → 从文件导入配方」，选择 `Amber.json`，确认名称后点「导入」。再点列表中的 Amber，使用配方保存的 59% 强度。同名配方会自动加上序号。
+4. 点已存配方右侧的「… → 分享配方」，通过系统分享面板导出 JSON。文件包含配方名称、材料、调色参数、LUT 名称和内容标识，不包含照片、裁剪、草稿、文件路径或 LUT 数据。
+
+**交换配方**　如果另一台设备缺少对应的 LUT，可先套用其他参数，随后导入同一份调色表。即使文件已改名，应用仍能按内容识别并恢复强度。分享第三方 LUT 前请确认允许分发。
+
+**格式范围**　支持 2–65 阶、最大 16 MB 的 UTF-8 三维 `.cube` 文件。输入按 Display P3 编码值处理，曲线之后进行三线性插值。为相机 Log 素材制作的 LUT 可能产生不同效果。
 
 ## 第一次冲印
 
@@ -19,7 +30,7 @@
 3. **对比与微调**　长按查看原图，双指最多放大 5 倍。调整曝光、颗粒、光晕、白平衡和五点曲线，支持最多 60 步撤销与重做。点「裁剪」可调整比例和旋转方向。
 4. **保存与复用**　将设置存为配方，或导出 Display P3 JPEG（质量 70%–100%）和每通道 16 位的 PNG。可选最大可用尺寸或将长边限制为 2560、1600 像素。导出记录支持回看、分享和删除本机副本。
 
-## 0.7.0 新增功能
+## 其他编辑工具
 
 | 功能 | 在哪里使用 |
 | --- | --- |
@@ -36,6 +47,8 @@
 <summary>查看更多画面和照片来源</summary>
 
 以下画面来自 iPhone 模拟器。新版本所用示例照片见[参考图片授权说明](ios/Tools/reference-images/NOTICE.md)。
+
+![0.7.0 的直方图、HSL 分色、暗角与锐化、草稿恢复](docs/screenshots/08-hsl-effects-draft.jpg)
 
 ![0.6.0 的曲线、白平衡、取景框和导出尺寸](docs/screenshots/07-color-crop-export.jpg)
 
@@ -62,6 +75,8 @@
 </details>
 
 ## 下载与校验
+
+构建 0.8.0 请使用下方源码构建命令。仓库 `downloads/` 中保留上一次发布的 0.7.0 安装包及其校验值。
 
 [仓库内的 0.7.0 副本](https://raw.githubusercontent.com/IsBEICHEN/SpectralDarkroom-iOS/v0.7.0/downloads/SpectralDarkroom-unsigned.ipa) 与 Release 附件内容相同。下载 Release 附件后，可在文件所在目录运行以下命令。
 

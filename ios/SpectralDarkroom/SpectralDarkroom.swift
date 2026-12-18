@@ -263,6 +263,7 @@ private struct EditorView: View {
     @State private var engine = FilmEngine()
     @State private var thumbnails = FilmEngine(maxEdge: 320, previewLongEdge: 800)
     @State private var library = RecipeLibrary()
+    @State private var luts = LUTLibrary()
     @State private var showingRecipes = false
     @State private var showingBatch = false
     @State private var favoritesOnly = false
@@ -346,6 +347,9 @@ private struct EditorView: View {
                 .onAppear {
                     if displayedRecipe != recipe { schedulePreview() }
                 }
+                .onChange(of: luts.items) { _, _ in
+                    recipe = luts.resolved(recipe)
+                }
                 .onChange(of: recipe) { previous, next in
                     if previous.film != next.film && !library.favorites.contains(next.film) {
                         favoritesOnly = false
@@ -358,8 +362,8 @@ private struct EditorView: View {
                     importPhoto(item)
                 }
                 .sheet(isPresented: $showingRecipes) {
-                    RecipeShelf(library: library, current: recipe.unframed, catalog: catalog) { saved in
-                        var next = saved
+                    RecipeShelf(library: library, luts: luts, current: recipe.unframed, catalog: catalog) { saved in
+                        var next = luts.resolved(saved)
                         next.framing = recipe.framing
                         recipe = next
                         markUsed(saved.film, isFilm: true)
@@ -367,8 +371,8 @@ private struct EditorView: View {
                     }
                 }
                 .sheet(isPresented: $showingBatch) {
-                    BatchPrintView(recipe: recipe, title: catalog.description(of: recipe),
-                                   recipeName: library.recipes.first { $0.recipe == recipe.unframed }?.name,
+                    BatchPrintView(recipe: recipe, title: outputTitle,
+                                   recipeName: library.recipes.first { luts.resolved($0.recipe) == recipe.unframed }?.name,
                                    engine: engine, options: $exportOptions)
                         .task { await thumbnails.releaseResources() }
                 }
@@ -386,7 +390,7 @@ private struct EditorView: View {
                     if let preview {
                         ExportSheet(options: $exportOptions, image: preview, inputSize: inputSize,
                                     framing: recipe.framing,
-                                    title: catalog.description(of: recipe)) {
+                                    title: outputTitle) {
                             pendingExport = true
                             showingExport = false
                         }
@@ -428,7 +432,7 @@ private struct EditorView: View {
     private var editActions: some View {
         HStack(spacing: 0) {
             Button {
-                if let previous = edits.undo() { recipe = previous }
+                if let previous = edits.undo() { recipe = luts.resolved(previous) }
             } label: {
                 Image(systemName: "arrow.uturn.backward")
                     .frame(width: 40, height: 44)
@@ -438,7 +442,7 @@ private struct EditorView: View {
             .accessibilityLabel("撤销")
             .accessibilityIdentifier("editor.undo")
             Button {
-                if let next = edits.redo() { recipe = next }
+                if let next = edits.redo() { recipe = luts.resolved(next) }
             } label: {
                 Image(systemName: "arrow.uturn.forward")
                     .frame(width: 40, height: 44)
@@ -557,6 +561,12 @@ private struct EditorView: View {
                 }
             }
         }
+    }
+
+    private var outputTitle: String {
+        let stocks = catalog.description(of: recipe)
+        guard let lut = recipe.lut else { return stocks }
+        return stocks + "\nLUT · " + lut.summary
     }
 
     private var controls: some View {
@@ -1214,6 +1224,7 @@ private struct EditorView: View {
                     recipe.balance = WhiteBalance()
                     recipe.curve = ToneCurve()
                     recipe.finish = PrintFinish()
+                    recipe.lut = nil
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 20)
@@ -1235,19 +1246,23 @@ private struct EditorView: View {
                         .padding(.horizontal, 14)
                 }
                 ScrollView {
-                    ColorControls(curve: $recipe.curve, balance: $recipe.balance, finish: $recipe.finish) { active in
+                    ColorControls(curve: $recipe.curve, balance: $recipe.balance, finish: $recipe.finish,
+                                  selection: $recipe.lut, luts: luts) { active in
                         if active { isSliding = true } else { finishSlider() }
                     }
                 }
                 .frame(width: wide && preview != nil ? 370 : nil, height: wide ? nil : 402)
             }
             .background(DarkroomStyle.background)
+            .interactiveDismissDisabled(luts.importing)
             .navigationTitle("调色")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { editActions }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { showingColor = false }.accessibilityIdentifier("color.done")
+                    Button("完成") { showingColor = false }
+                        .disabled(luts.importing)
+                        .accessibilityIdentifier("color.done")
                 }
             }
         }
@@ -1309,7 +1324,10 @@ private struct EditorView: View {
             guard let snapshot = try await drafts.load() else { return }
             guard catalog.supports(snapshot.recipe) else { throw RenderError.message("当前版本不支持草稿中的材料") }
             let copy = try await ImportedPhoto.restore(from: snapshot.source)
-            try await open(copy, with: snapshot.recipe)
+            try await open(copy, with: luts.resolved(snapshot.recipe))
+            if let lut = recipe.lut, lut.unavailable {
+                error = "草稿已恢复，缺少「\(lut.name)」。在「微调 → 调色与效果 → LUT」中重新导入原文件即可恢复效果。"
+            }
             await drafts.attachRestoredCopy(copy.url)
             draftStatus = "已恢复草稿"
         } catch {

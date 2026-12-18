@@ -1,0 +1,74 @@
+{
+  "format" : "org.spectraldarkroom.recipe",
+  "name" : "Amber",
+  "recipe" : {
+    "balance" : {
+      "kelvin" : 6500,
+      "tint" : 0
+    },
+    "curve" : {
+      "black" : 0,
+      "highlights" : 0.75,
+      "midtones" : 0.5,
+      "shadows" : 0.25,
+      "white" : 1
+    },
+    "film" : "kodak_portra_400",
+    "finish" : {
+      "changes" : [
+
+      ],
+      "midpoint" : 0.5,
+      "radius" : 1,
+      "sharpness" : 0,
+      "vignette" : 0
+    },
+    "lut" : {
+      "enabled" : true,
+      "id" : "67556530acdb6c83ae244ef3a73847122c230f55c6c666ffbbd78f1a77cb1886",
+      "intensity" : 0.59,
+      "name" : "Amber Dusk"
+    },
+    "paper" : "kodak_portra_endura",
+    "scanFilm" : false,
+    "settings" : {
+      "antiHalationRemoved" : false,
+      "autoExposure" : true,
+      "contrastCore" : 1,
+      "contrastHighlights" : 0,
+      "contrastMaskActive" : false,
+      "contrastScale" : 0.03,
+      "contrastShadows" : 0,
+      "densityGamma" : 1,
+      "dirActive" : true,
+      "dirCouplers" : 1,
+      "exposure" : 0,
+      "filmFormat" : 35,
+      "filterScale" : 20,
+      "glare" : 1,
+      "glareActive" : true,
+      "grain" : 1,
+      "grainActive" : true,
+      "halation" : 1,
+      "halationActive" : true,
+      "halationBoost" : 0,
+      "highlightKnee" : 2,
+      "highlightRoom" : 0,
+      "latitudeActive" : false,
+      "latitudeRolloff" : 2,
+      "lensBlur" : 0,
+      "magenta" : 0,
+      "paperGrade" : "2",
+      "preflash" : 0,
+      "printExposure" : 1,
+      "scannerBlack" : false,
+      "scannerBlur" : 0,
+      "scannerWhite" : false,
+      "scatter" : 1,
+      "shadowKnee" : -2,
+      "shadowRoom" : 0,
+      "yellow" : 0
+    }
+  },
+  "version" : 1
+}

@@ -4,6 +4,8 @@ struct ColorControls: View {
     @Binding var curve: ToneCurve
     @Binding var balance: WhiteBalance
     @Binding var finish: PrintFinish
+    @Binding var selection: LUTSelection?
+    let luts: LUTLibrary
     let editing: (Bool) -> Void
     @Environment(\.verticalSizeClass) private var vertical
     private var compact: Bool { vertical == .compact }
@@ -19,11 +21,14 @@ struct ColorControls: View {
                 Text("白平衡").tag(1)
                 Text("HSL 分色").tag(2)
                 Text("效果").tag(3)
+                Text("LUT").tag(4)
             }
             .pickerStyle(.segmented)
+            .disabled(luts.importing)
             switch section {
             case 0: curveControls
             case 1: whiteBalanceControls
+            case 4: LUTControls(selection: $selection, luts: luts, editing: editing)
             default: FinishControls(finish: $finish, mix: section == 2, editing: editing)
             }
         }

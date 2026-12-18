@@ -1,6 +1,6 @@
 # Spectral Darkroom for iPhone
 
-**0.7.0 · Build 13** · [Project overview](../README.md) · [Changes](../CHANGELOG.md) · [Roadmap](../docs/ROADMAP.md)
+**0.8.0 · Build 14** · [Project overview](../README.md) · [Changes](../CHANGELOG.md) · [Roadmap](../docs/ROADMAP.md)
 
 ## Architecture and resources
 
@@ -46,7 +46,7 @@ icon asset catalog with `actool`.
 ## Building the iPhone package
 
 Run the following commands from the repository root on an Apple silicon Mac
-with Xcode, the iOS SDK and Python 3. The release was built with Xcode 27.2.
+with Xcode, the iOS SDK and Python 3. Build 14 was tested with Xcode 27.3.
 The shell script invokes the compiler, asset catalog and packaging tools directly.
 
 ```sh
@@ -75,6 +75,27 @@ timestamp and may have different Mach-O UUIDs and signatures.
 The app and engine use GPL-3.0-or-later, the profiles and print LUTs use
 CC BY-SA 4.0, and metal-cpp uses Apache-2.0. Keep the [notices](SpectralDarkroom/NOTICE.md)
 when redistributing source or binaries.
+
+## 3D LUTs and shared recipes in 0.8.0
+
+The app reads UTF-8 `.cube` files up to 16 MiB with a single `LUT_3D_SIZE`
+between 2 and 65. RGB values use red-fastest ordering. It accepts
+`DOMAIN_MIN` and `DOMAIN_MAX` or a shared `LUT_3D_INPUT_RANGE`. A missing
+domain defaults to 0–1. One-dimensional tables and combined shapers are unsupported.
+
+Each library item stores its display name separately from the canonical float
+table in Application Support. A SHA-256 digest of the domain and sample rows
+identifies equivalent tables regardless of filename, comments or title.
+The Metal finish pass interpolates the table in encoded Display P3 after the
+tone curve. It blends the result at the selected strength before the final
+8-bit or 16-bit output conversion. A renderer caches one table at a time.
+
+The [example document](../examples/Amber.json) uses format
+`org.spectraldarkroom.recipe` and version 1. The app validates the stock
+combination, parameter ranges and LUT reference before offering to save a new
+recipe. A missing table can be relinked by importing [the matching cube](../examples/Amber-Dusk.cube).
+Shared JSON excludes images, local paths, LUT payloads, crop, undo and export settings.
+Older local recipes decode without a LUT.
 
 ## Selective color and local drafts in 0.7.0
 
@@ -164,6 +185,10 @@ already booted arm64 iPhone simulator. Substitute the simulator UDID for
 ```
 
 Both tests use the app's Swift rendering code and its bundled catalog.
+The LUT tests cover parser errors, canonical IDs, channel ordering, trilinear
+interpolation, intensity, domain clipping, table deletion and relinking,
+file version checks and export depth. Pixel-exact identity tests switch off
+both grain and print glare because they introduce random noise.
 They check local recipes, favorites, batch retry bookkeeping, edit history,
 original preview dimensions, grade overrides, slider limits, cached and invalidated negatives,
 switching photos, memory recovery, 0.5 and 0.6 recipe migration, curves, white balance,

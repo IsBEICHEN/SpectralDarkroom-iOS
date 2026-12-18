@@ -51,13 +51,15 @@ actor FilmEngine {
     private var applied: [String: AnyHashable] = [:]
     private var context: CIContext?
     private var finishPass: FinishPass?
+    private let lutStore: LUTStore
     private let resources: URL
     private let grades: PaperGrades?
     private let maxEdge: CGFloat
     private let previewLongEdge: Int
 
     init(bundle: URL = Bundle.main.resourceURL ?? Bundle.main.bundleURL,
-         maxEdge: CGFloat = 4096, previewLongEdge: Int = 1600) {
+         maxEdge: CGFloat = 4096, previewLongEdge: Int = 1600, lutStore: LUTStore = LUTStore()) {
+        self.lutStore = lutStore
         resources = bundle.appendingPathComponent("engine")
         grades = PaperGrades.load(from: bundle)
         self.maxEdge = maxEdge
@@ -146,12 +148,12 @@ actor FilmEngine {
         // Only the display and JPEG paths quantize to eight bits.
         let lut: [UInt16]? = recipe.curve == ToneCurve() ? nil :
             recipe.curve.samples(count: 65536).map { UInt16(($0 * 65535).rounded()) }
-        if recipe.finish.active {
+        if recipe.finish.active || recipe.lut?.active == true {
             guard let handle = result.texture,
                   let texture = Unmanaged<AnyObject>.fromOpaque(handle).takeUnretainedValue() as? MTLTexture else {
                 throw RenderError.message("无法读取调色纹理")
             }
-            let pass = try finishPass ?? FinishPass(device: texture.device, bundle: resources.deletingLastPathComponent())
+            let pass = try finishPass ?? FinishPass(device: texture.device, bundle: resources.deletingLastPathComponent(), store: lutStore)
             finishPass = pass
             return try pass.process(texture, recipe: recipe, highDepth: highDepth,
                                     curve: lut, cached: result.negative_was_cached != 0)

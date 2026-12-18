@@ -17,6 +17,11 @@ struct EditHistory {
     var canRedo: Bool { !future.isEmpty }
 
     mutating func commit(_ edit: RenderRecipe) {
+        // Installing/removing a local file can change availability when an
+        // older edit is restored. That must not consume a step or erase redo.
+        if current.lut?.id == edit.lut?.id, let lut = edit.lut {
+            current.lut?.unavailable = lut.unavailable
+        }
         guard current != edit else { return }
         past.append(current)
         if past.count > limit { past.removeFirst() }

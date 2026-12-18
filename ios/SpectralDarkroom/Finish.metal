@@ -29,10 +29,24 @@ static float3 mixBands(float3 rgb, constant float4 *bands) {
     return mix(rgb, adjusted, mask);
 }
 
+// .cube entries use R-fastest ordering. Interpolate in encoded Display P3
+// after the tone curve and before quantization for all output paths.
+static float3 applyCube(float3 rgb, device const float4 *table, uint n) {
+    float3 pos = saturate((rgb - table[0].xyz) / (table[1].xyz - table[0].xyz)) * float(n - 1);
+    uint3 lo = min(uint3(pos), uint3(n - 2));
+    float3 t = pos - float3(lo);
+    uint z = n * n;
+    device const float4 *p = table + 2 + lo.x + n * lo.y + z * lo.z;
+    float3 a = mix(mix(p[0].rgb, p[1].rgb, t.x), mix(p[n].rgb, p[n+1].rgb, t.x), t.y);
+    float3 b = mix(mix(p[z].rgb, p[z+1].rgb, t.x), mix(p[z+n].rgb, p[z+n+1].rgb, t.x), t.y);
+    return mix(a, b, t.z);
+}
+
 kernel void finishPrint(texture2d<float, access::sample> input [[texture(0)]],
                         device uchar *output [[buffer(0)]],
                         device const ushort *curve [[buffer(1)]],
                         constant float4 *params [[buffer(2)]],
+                        device const float4 *cube [[buffer(3)]],
                         uint2 p [[thread_position_in_grid]]) {
     uint width = input.get_width();
     if (p.x >= width || p.y >= input.get_height()) return;
@@ -57,6 +71,11 @@ kernel void finishPrint(texture2d<float, access::sample> input [[texture(0)]],
     }
     ushort3 result = ushort3(saturate(rgb) * 65535.0f + 0.5f);
     if (flags.z > 0) result = ushort3(curve[result.r], curve[result.g], curve[result.b]);
+    if (flags.w > 0.0f) {
+        float3 before = float3(result) / 65535.0f;
+        float3 after = applyCube(before, cube, uint(params[11].x));
+        result = ushort3(saturate(mix(before, after, flags.w)) * 65535.0f + 0.5f);
+    }
     uint index = p.y * width + p.x;
     if (flags.y > 0) {
         ((device ushort4 *)output)[index] = ushort4(result, 65535);
